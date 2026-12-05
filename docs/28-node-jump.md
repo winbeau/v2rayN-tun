@@ -47,6 +47,13 @@ sing-box route 规则: ip_cidr=[节点 IP] → outbound jump
    跑完这两者之后要再执行一次 `node-jump.sh on`。
 3. **跳板机只中继 TCP**，UDP 不转发；DNS 仍是 sing-box 自己的（`remote-dns-1` 走代理）。
 
+## 补充（2026-12-05）
+
+- 校园网的封锁会自己解除：先按「复发判断」测一遍直连，能通就别开跳板
+  （开了等于白绕一趟北京，还吃 1.2 MB/s 的带宽上限）
+- `on`/`off` 要改 root 的 `config.json`，脚本会自己 `sudo` 重入；
+  重入后要还原 `HOME` 和 `gui/<uid>`（LaunchAgent 属于用户的 gui domain，不是 root）
+
 ## 复发判断
 
 先 `nc -z <节点IP> <端口>`：**本机 closed + 跳板通 = 本地封锁**（用本脚本）；

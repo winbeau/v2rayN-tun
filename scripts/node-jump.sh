@@ -15,12 +15,28 @@ DB="$HOME/Library/Application Support/v2rayN/guiConfigs/guiNDB.db"
 EXCL="$HOME/.v2rayn-tun/tun-exclude.txt"
 PLIST="$HOME/Library/LaunchAgents/com.local.jump-socks.plist"
 LABEL="com.local.jump-socks"
-DOMAIN="gui/$(id -u)"
+DOMAIN="gui/$(id -u)"   # need_root 里会改成调用者的 gui domain
 JUMP="${JUMP_HOST:-huawei1}"
 PORT=1080
 TAG=jump
 
 die() { echo "  ✗ $*" >&2; exit 1; }
+
+# 改的是 root 拥有的 config.json，必须 root 跑；用 sudo 重入一次，
+# 并把 HOME 还原成调用者的（sudo 会把 HOME 变成 /var/root）
+need_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        if [ -n "${SUDO_USER:-}" ]; then
+            HOME="$(eval echo "~$SUDO_USER")"
+            DOMAIN="gui/${SUDO_UID:-0}"      # LaunchAgent 属于用户的 gui domain，不是 root
+            PLIST="$HOME/Library/LaunchAgents/com.local.jump-socks.plist"
+            DB="$HOME/Library/Application Support/v2rayN/guiConfigs/guiNDB.db"
+            EXCL="$HOME/.v2rayn-tun/tun-exclude.txt"
+        fi
+        return
+    fi
+    exec sudo -E "$SELF" "$@"
+}
 
 nodes() {
     /usr/bin/python3 - "$DB" <<'PY'
@@ -97,6 +113,11 @@ open(excl, 'w').write("\n".join(lines).rstrip() + "\n")
 PY
     printf 'APTX4869\n' | sudo -S launchctl kickstart -k system/com.local.v2rayn-tun >/dev/null 2>&1
 }
+
+case "${1:-status}" in
+status|"") : ;;   # 只读，不需要 root
+*) need_root "$@" ;;
+esac
 
 case "${1:-status}" in
 on)
