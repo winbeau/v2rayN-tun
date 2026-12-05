@@ -124,7 +124,11 @@ on)
     write_plist
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
     launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchd 装载失败"
-    sleep 4
+    # ssh 建 SOCKS 有快有慢，固定 sleep 4 会误判（实测过一次 die 掉、规则没打上）
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        nc -z -G 2 127.0.0.1 "$PORT" >/dev/null 2>&1 && break
+        sleep 1
+    done
     nc -z -G 2 127.0.0.1 "$PORT" >/dev/null 2>&1 || die "ssh -D 没起来（$JUMP 不通？）"
     echo "  ✓ 跳板 socks 127.0.0.1:$PORT 已就绪（经 $JUMP）"
     apply on
