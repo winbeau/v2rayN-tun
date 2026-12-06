@@ -33,6 +33,14 @@ curl --socks5-hostname 127.0.0.1:10808 https://www.gstatic.com/generate_204
 
 阈值 3 次是为了不被瞬时抖动触发（单次 30 秒）。
 
+## 例外：Claude / 指纹浏览器在跑时**不自动撤**
+
+撤 TUN 会让它们的流量改走直连 —— **真实 IP 直接暴露给目标站**，比"连不上"严重得多。
+所以看门狗检测到 `claude` / `SunBrowser` / `AdsPower` 在跑时只记日志，
+撤 TUN 必须用户显式执行 `sudo ./scripts/tun-toggle.sh off`。
+
+优先级：**账号安全 > 国内可用性**。
+
 ## 取舍
 
 - **fail-open**：代理挂了只牺牲国外，国内不受影响（本项目的选择）
