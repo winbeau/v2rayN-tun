@@ -98,7 +98,17 @@ if /usr/bin/pgrep -x v2rayN >/dev/null; then
         fi
         N=$((N + 1))
         /bin/echo "down $N" > "$HEALTH"
-        if [ "$N" -ge 2 ] && /usr/bin/pgrep -x sing-box >/dev/null; then
+        # ⚠️ Claude / 指纹浏览器在跑时绝不自动撤 TUN：撤了它们就走直连，
+        #    真实 IP 直接暴露给目标站 —— 这比"连不上"严重得多。
+        #    让用户自己决定（sudo ./scripts/tun-toggle.sh off）。
+        GUARD_CLIENT=0
+        /usr/bin/pgrep -x claude >/dev/null 2>&1 && GUARD_CLIENT=1
+        /usr/bin/pgrep -x SunBrowser >/dev/null 2>&1 && GUARD_CLIENT=1
+        /usr/bin/pgrep -x AdsPower >/dev/null 2>&1 && GUARD_CLIENT=1
+        if [ "$GUARD_CLIENT" = "1" ] && [ ! -f "$FAILOPEN" ]; then
+            /bin/echo "down $N" > "$HEALTH"
+            [ "$N" -eq 2 ] && log "代理不通，但 Claude/指纹浏览器在跑 -> 不自动撤 TUN（宁可断网，也不暴露真实 IP）"
+        elif [ "$N" -ge 2 ] && /usr/bin/pgrep -x sing-box >/dev/null; then
             log "连续 $N 次不通(代理=$PROXY_OK 国内=$CN_OK) -> 撤 TUN，让国内回到直连（代理恢复后自动挂回）"
             /bin/launchctl bootout system/com.local.v2rayn-tun 2>/dev/null
             : > "$FAILOPEN"
