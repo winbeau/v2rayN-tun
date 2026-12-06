@@ -69,6 +69,43 @@ PRIMARY_IF=$(/sbin/route -n get default 2>/dev/null | awk '/interface:/{print $2
 
 CUR_ADDR=$(/sbin/ifconfig "$PRIMARY_IF" 2>/dev/null | awk '/inet /{print $2; exit}')
 
+# ================= 问题 0: 代理不健康就撤 TUN（断联不许连累国内）=================
+# 背景（2026-12-06）: 节点挂掉时 TUN 还在，所有流量(含国内)都被兜住 -> 全断，
+# 用户只能退出 v2rayN 才能正常上网。这里改成：连续 3 次探测不通就自动撤掉 TUN，
+# 让系统回到纯直连（国内立刻恢复）；代理恢复后再自动挂回来。
+HEALTH=/var/run/v2rayn-proxy.health
+FAILOPEN=/var/run/v2rayn-failopen
+if /usr/bin/pgrep -x v2rayN >/dev/null; then
+    if /usr/bin/curl -s -o /dev/null --max-time 6 --socks5-hostname 127.0.0.1:10808 \
+            https://www.gstatic.com/generate_204 2>/dev/null; then
+        /bin/echo "ok 0" > "$HEALTH"
+        if [ -f "$FAILOPEN" ] && ! /usr/bin/pgrep -x sing-box >/dev/null; then
+            if /bin/launchctl bootstrap system /Library/LaunchDaemons/com.local.v2rayn-tun.plist 2>/dev/null; then
+                log "代理恢复 -> 重新挂上 TUN"
+                /bin/rm -f "$FAILOPEN"
+            fi
+        fi
+    else
+        N=0
+        if [ -f "$HEALTH" ]; then
+            read -r ST N < "$HEALTH" 2>/dev/null || N=0
+            [ "${ST:-}" = "down" ] || N=0
+        fi
+        N=$((N + 1))
+        /bin/echo "down $N" > "$HEALTH"
+        if [ "$N" -ge 3 ] && /usr/bin/pgrep -x sing-box >/dev/null; then
+            log "代理连续 $N 次不通 -> 撤 TUN，让国内回到直连（代理恢复后自动挂回）"
+            /bin/launchctl bootout system/com.local.v2rayn-tun 2>/dev/null
+            : > "$FAILOPEN"
+            SVC0=$(svc_for_if "$PRIMARY_IF")
+            if [ -n "$SVC0" ]; then
+                /usr/sbin/networksetup -setdnsservers "$SVC0" Empty
+                flush_dns
+            fi
+        fi
+    fi
+fi
+
 # ================= 问题 3: TUN 不在时, 把 DNS 还回原样 =================
 # 当初改 DNS 是为了让查询跟随默认路由进 TUN —— on-link 的 DNS 会绕过劫持。
 # TUN 不在了这个改动就失去意义, 留着会让系统残留一处非用户设置的配置。
