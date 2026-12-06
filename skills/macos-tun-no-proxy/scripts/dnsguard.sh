@@ -76,8 +76,13 @@ CUR_ADDR=$(/sbin/ifconfig "$PRIMARY_IF" 2>/dev/null | awk '/inet /{print $2; exi
 HEALTH=/var/run/v2rayn-proxy.health
 FAILOPEN=/var/run/v2rayn-failopen
 if /usr/bin/pgrep -x v2rayN >/dev/null; then
-    if /usr/bin/curl -s -o /dev/null --max-time 6 --socks5-hostname 127.0.0.1:10808 \
-            https://www.gstatic.com/generate_204 2>/dev/null; then
+    # 两个方向都要健康：① 经代理出得去（国外）② 经 TUN 直连出得去（国内）
+    # 只测国外会漏掉「代理活着但国内解析/直连坏掉」这种情况（2026-12-06 实测踩到）
+    PROXY_OK=0; CN_OK=0
+    /usr/bin/curl -s -o /dev/null --max-time 6 --socks5-hostname 127.0.0.1:10808 \
+        https://www.gstatic.com/generate_204 2>/dev/null && PROXY_OK=1
+    /usr/bin/curl -s -o /dev/null --max-time 6 https://www.baidu.com 2>/dev/null && CN_OK=1
+    if [ "$PROXY_OK" = "1" ] && [ "$CN_OK" = "1" ]; then
         /bin/echo "ok 0" > "$HEALTH"
         if [ -f "$FAILOPEN" ] && ! /usr/bin/pgrep -x sing-box >/dev/null; then
             if /bin/launchctl bootstrap system /Library/LaunchDaemons/com.local.v2rayn-tun.plist 2>/dev/null; then
@@ -93,8 +98,8 @@ if /usr/bin/pgrep -x v2rayN >/dev/null; then
         fi
         N=$((N + 1))
         /bin/echo "down $N" > "$HEALTH"
-        if [ "$N" -ge 3 ] && /usr/bin/pgrep -x sing-box >/dev/null; then
-            log "代理连续 $N 次不通 -> 撤 TUN，让国内回到直连（代理恢复后自动挂回）"
+        if [ "$N" -ge 2 ] && /usr/bin/pgrep -x sing-box >/dev/null; then
+            log "连续 $N 次不通(代理=$PROXY_OK 国内=$CN_OK) -> 撤 TUN，让国内回到直连（代理恢复后自动挂回）"
             /bin/launchctl bootout system/com.local.v2rayn-tun 2>/dev/null
             : > "$FAILOPEN"
             SVC0=$(svc_for_if "$PRIMARY_IF")
