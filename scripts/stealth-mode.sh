@@ -7,7 +7,7 @@
 #                -> 国内/国外的响应耗时趋同, 无法靠时间差判断地区
 #   隐身模式=关: 恢复"国内直连"的正常配置 (上网快)
 #
-# 为什么需要它: 见 docs/16-ip-leak-via-cn-direct.md
+# 为什么需要它: 见 docs/03-claude-residential-and-ip-leak.md
 #
 # 用法:
 #   ./stealth-mode.sh on          打开 (需要管理员权限: 改 root 所有的配置并重启守护)

@@ -8,7 +8,7 @@
 | 目录 | 内容 |
 |---|---|
 | [`skills/`](skills/) | **技能包**（agent 入口）。开始相关任务前先读对应的 `SKILL.md` |
-| [`docs/`](docs/README.md) | 排查记录：18 份按主题组织的「弯路 + 解法」 |
+| [`docs/`](docs/README.md) | 现役文档：9 篇按主题封装的架构、防泄漏、排障与运维记录 |
 | [`scripts/`](scripts/) | 服务端调优、运维工具、签名证书准备（可独立使用） |
 | `config/` `daemon/` `launchd/` | TUN 守护进程与 Cmd+Q 拦截器的安装源文件 |
 | `install.sh` `uninstall.sh` | TUN 守护进程的安装 / 卸载 |
@@ -24,7 +24,7 @@
 用户得反复去设置里重新添加。用固定证书签名后授权绑定证书，重编译不再失效。
 
 **没有这个证书时，`install.sh` 会回退 adhoc 签名并打印警告 —— 功能能用，
-但每次改代码都会让用户白授权一轮。** 详见 [docs/12](docs/12-quit-guard.md)。
+但每次改代码都会让用户白授权一轮。** 详见 [docs/01](docs/01-macos-install-and-daemons.md)。
 
 ## 技能索引
 
@@ -211,7 +211,7 @@
     （重启 TUN 无效、退出 v2rayN 无效，只有关机重启才能恢复），且违背原则 11。
     正确做法：`run-tun.sh` 3 秒原地切网重建（黑洞全程武装、零泄漏），`dnsguard.sh`
     只负责修 DNS 与拉起意外卸载的守护；手动撤 TUN 统一走 `scripts/tun-toggle.sh off`。
-    详见 [docs/30](docs/30-campus-wifi-blackhole-deadlock.md)。
+    详见 [docs/02](docs/02-network-switch-and-tun-stability.md)。
 
 ## 常用命令
 
@@ -246,10 +246,9 @@ killall universalAccessAuthWarn        # 关掉卡住的授权对话框
 技能是从那份实战记录提炼的压缩版，`docs/` 保留了三倍的上下文，
 包括每次误判的完整推理过程 —— 排查没思路时，误判的模式比结论更有用。
 
-> 当前风险清单见 [docs/18 风险登记表](docs/18-risk-register.md)。
-> 完整清单见 [docs/README.md](docs/README.md) —— 每篇都有一句话概述。
-> **如果只读一份**：读 [12 Cmd+Q 拦截器](docs/12-quit-guard.md)。它记录的不是某个
-> 配置怎么写，而是"前提假设错了，实现再漂亮也没用"这个模式。
+> 当前风险清单见 [docs/risk-register.md](docs/risk-register.md)。
+> 完整清单见 [docs/README.md](docs/README.md) —— 9 篇按主题封装，每篇一句话定位。
+> **如果只读两份**：读 [02 切网自愈与黑洞死锁教训](docs/02-network-switch-and-tun-stability.md) 与 [03 Claude 家宽防线](docs/03-claude-residential-and-ip-leak.md)。
 
 
 ## 维护提示

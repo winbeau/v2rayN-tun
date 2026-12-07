@@ -153,14 +153,14 @@ sing-box 会直接应答。要测真实连通性，用独立客户端走物理�
 
 ## 文档
 
-`docs/` 下是 22 篇排查记录，每篇顶部有一句话总结。建议从这几篇开始：
+`docs/` 已精简合并为 9 篇按主题封装的现役文档，每篇顶部有一句话定位。建议从这几篇开始：
 
 | 主题 | 说明 |
 |---|---|
-| [00 整体架构](docs/00-architecture.md) | 数据流、组件、开关、脚本一览 |
-| [18 风险登记](docs/18-risk-register.md) | 当前已知风险与已排除项 |
-| [19 路由实施](docs/19-routing-implementation.md) | 国内出口、两层配置、切网测试 |
-| [21 TUN 吃内网](docs/21-tun-eats-private-networks.md) | 覆盖路由与排除清单 |
-| [22 住宅 IP 鉴别](docs/22-identifying-residential-ip.md) | whois/BGP/PTR 判出口画像 |
+| [00 整体架构](docs/00-architecture.md) | 两层路由、多隧道共存、守护组件与命令速查 |
+| [02 切网自愈与黑洞死锁教训](docs/02-network-switch-and-tun-stability.md) | 3 秒原地重建、禁自动 fail-open、内网/WireGuard 共存 |
+| [03 Claude 家宽防线](docs/03-claude-residential-and-ip-leak.md) | 6 层防线、两层路由定位、风控调研与住宅 IP 鉴别 |
+| [04 节点与本地封锁排查](docs/04-node-and-network-triage.md) | 三层定位、SNI 屏蔽、校园网跳板与 GitHub 专口 |
+| [风险登记表](docs/risk-register.md) | 当前剩余风险、已闭环高危项与复检命令 |
 
 完整索引见 [docs/README.md](docs/README.md)。

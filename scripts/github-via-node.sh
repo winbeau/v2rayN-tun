@@ -3,7 +3,7 @@
 #
 # 为什么会过不去：住宅出口对 140.82.x 的 443 只完成 TCP 握手，ClientHello 发出去
 # 就没了回音（所有 github 域名一样），而同一条线访问 Cloudflare/Google 正常。
-# 换 CN2 娱乐节点访问 GitHub 全部 200（见 docs/27）。
+# 换 CN2 娱乐节点访问 GitHub 全部 200（见 docs/04-node-and-network-triage.md）。
 #
 # 做法：起一个独立的 xray 监听 127.0.0.1:1090（SOCKS），只把 github.com 的
 # HTTPS 交给它 —— 不动 v2rayN、不动 sing-box、不用重启 TUN。

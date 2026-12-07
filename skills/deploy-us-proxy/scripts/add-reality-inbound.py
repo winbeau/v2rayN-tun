@@ -7,7 +7,7 @@
     python3 add-reality-inbound.py client <本机>     --port 8443 --target www.intel.com \
             --address <服务器IP> --public-key <公钥> --short-id <id>
 
-设计要点 (踩过的坑, 详见 docs/10-reality-setup.md):
+设计要点 (踩过的坑, 详见 docs/05-subscriptions-and-vps.md):
   1. 字段名是 `target` 不是 `dest` —— 旧名会被静默忽略, -test 仍报 OK
   2. target 必须实测 —— 表面条件相同的站点不一定都能用作回落目标
   3. 客户端开 Vision 时不要开 mux

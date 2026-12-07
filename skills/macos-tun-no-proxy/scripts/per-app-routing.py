@@ -306,7 +306,7 @@ def add_cn_routing(out, cn_link):
     #     它们本身就是中国机构, 看到中国 IP 完全正常, 与 Claude 无关。
     #
     #     DNS 也要一起改: 否则这些域名经 jp-dns 解析到海外节点,
-    #     路由写了 direct 也照样连不上 (docs/16 踩过的同一个坑)。
+    #     路由写了 direct 也照样连不上 (docs/03-claude-residential-and-ip-leak.md 踩过的同一个坑)。
     #     腾讯/微信所在的网络对境外机房 IP 一律拒绝: 实测 qpic.cn /
     #     weixin.qq.com / res.wx.qq.com 经日本节点和住宅节点【全部连不上】,
     #     而直连正常。微信发不出图片/文件就是这个原因。

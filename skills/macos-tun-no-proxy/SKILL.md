@@ -299,7 +299,7 @@ curl -vsk -o /dev/null --interface en0 --max-time 12 \
 | 证书 | `identifier "..." and certificate root = H"..."` | 保持有效 ✓ |
 
 **不先解决这个就改代码，用户会被迫反复去设置里重新授权。** 本项目踩过这个坑，
-详见 [docs/12](../../docs/12-quit-guard.md)。
+详见 [docs/01](../../docs/01-macos-install-and-daemons.md)。
 
 ### 两条绝不能犯的错
 
