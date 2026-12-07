@@ -149,6 +149,25 @@
         ]
       },
       {
+        "server": "remote-dns-1",
+        "domain_suffix": [
+          "anthropic.com",
+          "anthropic.dev",
+          "claude.ai",
+          "claude.com",
+          "clau.de",
+          "claudeusercontent.com"
+        ]
+      },
+      {
+        "server": "remote-dns-1",
+        "process_path_regex": [
+          ".*SunBrowser\\.app.*",
+          ".*/claude(\\.exe)?$",
+          ".*/Claude\\.app/.*"
+        ]
+      },
+      {
         "server": "direct-dns-1",
         "domain_suffix": [
           "alidns.com",
@@ -307,6 +326,25 @@
         "outbound": "direct",
         "rule_set": [
           "geosite-private"
+        ]
+      },
+      {
+        "outbound": "proxy",
+        "domain_suffix": [
+          "anthropic.com",
+          "anthropic.dev",
+          "claude.ai",
+          "claude.com",
+          "clau.de",
+          "claudeusercontent.com"
+        ]
+      },
+      {
+        "outbound": "proxy",
+        "process_path_regex": [
+          ".*SunBrowser\\.app.*",
+          ".*/claude(\\.exe)?$",
+          ".*/Claude\\.app/.*"
         ]
       },
       {

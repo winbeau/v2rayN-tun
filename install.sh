@@ -29,7 +29,9 @@ echo "目标用户: $TARGET_USER  ($TARGET_HOME)"
 
 if [ "${1:-}" = "--guards-only" ]; then
     [ -x "$BASE_TUN/sing-box" ] && [ -f "$BASE_TUN/config.json" ] || fail "请先完成首次安装"
-    /usr/bin/python3 "$REPO/scripts/_clients_guard.py" || fail "请先关闭正在使用代理的客户端"
+    if [ "${2:-}" != "--force" ]; then
+        /usr/bin/python3 "$REPO/scripts/_clients_guard.py" || fail "请先关闭正在使用代理的客户端（或确认黑洞已武装后追加 --force）"
+    fi
     backup=$(mktemp -d "$BASE_TUN/guards-backup.XXXXXX") || exit 1
     cp -p "$BASE_TUN/run-tun.sh" "$BASE_GUARD/dnsguard.sh" "$backup/" || exit 1
     [ ! -f "$BASE_TUN/route-guard.py" ] || cp -p "$BASE_TUN/route-guard.py" "$backup/" || exit 1
@@ -46,8 +48,26 @@ if [ "${1:-}" = "--guards-only" ]; then
         sed "s|__USER_HOME__|$TARGET_HOME|g" "$REPO/daemon/$name" > "$tmp" &&
             chmod 755 "$tmp" && mv -f "$tmp" "$dest" || fail "无法更新 $name"
     done
-    rm -f /var/run/v2rayn-tun.bound /var/run/v2rayn-tun.gap-check
-    launchctl kickstart -k system/com.local.v2rayn-tun || fail "TUN 守护重启失败"
+    # 把日志轮转写进 /etc/newsyslog.d/（不随 macOS 更新丢失），并收敛超大历史日志
+    mkdir -p /etc/newsyslog.d
+    cat > /etc/newsyslog.d/v2rayn-tun.conf <<'ROTATE'
+# v2rayN TUN 守护日志。50MB 触发轮转，保留 3 份，bzip2 压缩，N 表示不向 syslogd 发信号。
+/var/log/v2rayn-tun.log                 640  3     51200  *     JN
+ROTATE
+    chmod 644 /etc/newsyslog.d/v2rayn-tun.conf
+    if [ -f /var/log/v2rayn-tun.log ] && [ "$(stat -f%z /var/log/v2rayn-tun.log 2>/dev/null || echo 0)" -gt 104857600 ]; then
+        tail -n 5000 /var/log/v2rayn-tun.log > /var/log/v2rayn-tun.log.trim &&
+            cat /var/log/v2rayn-tun.log.trim > /var/log/v2rayn-tun.log &&
+            rm -f /var/log/v2rayn-tun.log.trim
+        echo "已将超大 /var/log/v2rayn-tun.log 截断并保留尾部 5000 行"
+    fi
+    rm -f /var/run/v2rayn-tun.bound /var/run/v2rayn-tun.gap-check \
+          /var/run/v2rayn-failopen /var/run/v2rayn-proxy.health /var/run/v2rayn-tun.manual-off
+    if launchctl print system/com.local.v2rayn-tun >/dev/null 2>&1; then
+        launchctl kickstart -k system/com.local.v2rayn-tun || fail "TUN 守护重启失败"
+    else
+        launchctl bootstrap system "$LAUNCHD/com.local.v2rayn-tun.plist" || fail "TUN 守护加载失败"
+    fi
     if /usr/bin/pgrep -x v2rayN >/dev/null; then
         for _ in {1..25}; do
             if [ -s /var/run/v2rayn-tun.bound ] &&
@@ -289,20 +309,15 @@ chown root:wheel /var/log/v2rayn-*.log 2>/dev/null
 chmod 644 /var/log/v2rayn-*.log 2>/dev/null
 
 # ---------- 5b. 日志体积上限 ----------
-# 2026-11-13 的教训: EasyConnect 引发 DNS 环路, 日志涨到 4.1 GB, 差点撑爆磁盘。
-# 用系统自带的 newsyslog 做体积上限, 避免历史重演。
-if ! grep -q "v2rayn-tun.log" /etc/newsyslog.conf 2>/dev/null; then
-    cp /etc/newsyslog.conf "/etc/newsyslog.conf.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null
-    cat >> /etc/newsyslog.conf <<'ROTATE'
-
-# v2rayN TUN 守护日志。环路事故时曾涨到 4.1GB, 因此设体积上限。
-# 50MB 触发轮转, 保留 3 份, bzip2 压缩。
-/var/log/v2rayn-tun.log                 640  3     51200  *     J
+# 2026-11-13 & 2026-12-07 教训: 写到 /etc/newsyslog.conf 会被 macOS 升级覆盖，
+# 导致日志再次涨到 1.8GB。改为写入 /etc/newsyslog.d/v2rayn-tun.conf。
+mkdir -p /etc/newsyslog.d
+cat > /etc/newsyslog.d/v2rayn-tun.conf <<'ROTATE'
+# v2rayN TUN 守护日志。50MB 触发轮转，保留 3 份，bzip2 压缩，N 表示不向 syslogd 发信号。
+/var/log/v2rayn-tun.log                 640  3     51200  *     JN
 ROTATE
-    echo "   日志轮转: 已添加 (50MB x 3, bzip2)"
-else
-    echo "   日志轮转: 已存在"
-fi
+chmod 644 /etc/newsyslog.d/v2rayn-tun.conf
+echo "   日志轮转: /etc/newsyslog.d/v2rayn-tun.conf (50MB x 3, bzip2)"
 
 # ---------- 6. 加载 ----------
 echo "--- 5. 加载守护进程 ---"

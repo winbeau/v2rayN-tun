@@ -71,8 +71,7 @@ TUN 的覆盖路由里有一条 `8.0.0.0/5`，范围覆盖 `8.0.0.0` 到 `15.255
 排除清单写在 `~/.v2rayn-tun/tun-exclude.txt`，守护每次启动都会合并进配置：
 
 ```
-10.0.0.0/8          校园网
-192.168.99.0/24     WireGuard 隧道段
+10.0.0.0/8          校园网（勿把 WireGuard 隧道段 192.168.99.0/24 放这里，会与 wg 路由冲突）
 ```
 
 
@@ -81,7 +80,12 @@ TUN 的覆盖路由里有一条 `8.0.0.0/5`，范围覆盖 `8.0.0.0` 到 `15.255
 v2rayN 是 TUN 的开关。守护发现 GUI 启动后先安装四条内核黑洞路由（IPv4、IPv6 各两个 /1），再建立 TUN。Wi-Fi 或 10808 下线时继续保留分流，sing-box 重建时，原本将退回物理默认路由的流量会被丢弃。配置里的节点和内网排除项保留旁路。GUI 退出后，守护清理本项目的路由。首次打开 GUI 到守护发现进程有一个轮询间隔，启动 Claude 前可先检查：
 
 ```bash
-/usr/bin/python3 /usr/local/libexec/v2rayn-tun/route-guard.py status
+# 一键核验 Claude 家宽 6 层防线（节点/xray/sing-box/黑洞/轮转/出口）
+python3 scripts/harden-claude-residential.py check
+
+# 安全开关与状态（off 会同时撤净 4 条黑洞，不会死锁）
+./scripts/tun-toggle.sh status
+sudo ./scripts/tun-toggle.sh restart
 ```
 
 已有安装可先退出 Claude Code、Claude 桌面端和 AdsPower，再执行 `sudo ./install.sh --guards-only`。它仅更新守护，保留当前节点和配置。断流保护作用于默认路由；显式绑定其他接口、排除网段及其他 VPN 下发的更具体路由仍按系统规则处理。出现 /1 路由所有权冲突时，守护会报告错误并重试。

@@ -19,32 +19,116 @@ def load(name, path):
 
 guard = load("guard", "daemon/route-guard.py")
 perapp = load("perapp", "scripts/per-app-routing.py")
+harden = load("harden", "scripts/harden-claude-residential.py")
+clients_guard = load("clients_guard", "scripts/_clients_guard.py")
 net = ipaddress.ip_network
 
 
 class Routes(unittest.TestCase):
+    def test_dnsguard_never_bootouts_tun(self):
+        source = (ROOT/"daemon/dnsguard.sh").read_text()
+        self.assertNotIn("launchctl bootout", source)
+        self.assertNotIn("v2rayn-failopen", source.replace("/bin/rm -f /var/run/v2rayn-failopen", ""))
+
     def test_last_network_change_survives_debounce_and_failed_restart(self):
         source = (ROOT/"daemon/dnsguard.sh").read_text()
         logic = source[source.index("BOUND=$("):source.index("# ================= 问题 1: DNS 回落到 on-link =================")]
-        logic = logic.replace("/bin/launchctl kickstart -k system/com.local.v2rayn-tun", 'echo restart >> "$calls"; false')
+        logic = logic.replace('/bin/launchctl kickstart -k "$TUN_LABEL"', 'echo restart >> "$calls"; false')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root/"bound").write_text("en0 A")
+            (root/"bound").write_text("en0 A 192.168.5.1 aa:bb:cc:dd:ee:01")
             args = {"BOUND_STATE": str(root/"bound"), "RESTART_STAMP": str(root/"stamp"),
-                    "PRIMARY_IF": "en0", "calls": str(root/"calls")}
-            def poll(address):
+                    "PRIMARY_IF": "en0", "TUN_LABEL": "system/com.local.v2rayn-tun",
+                    "calls": str(root/"calls")}
+            def poll(address, gw="192.168.5.1", mac="aa:bb:cc:dd:ee:01"):
                 subprocess.run(["/bin/bash", "-uc", "log() { :; }\n"+logic], check=True,
-                               env={**args, "CUR_ADDR": address})
+                               env={**args, "CUR_ADDR": address, "CUR_GW": gw, "CUR_MAC": mac})
             poll("B")
             poll("C")
             self.assertEqual((root/"calls").read_text().splitlines(), ["restart"])
             (root/"stamp").write_text("0")
             poll("C")
             self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*2)
-            (root/"bound").write_text("en0 C")
+            (root/"bound").write_text("en0 C 192.168.5.1 aa:bb:cc:dd:ee:01")
             (root/"stamp").write_text("0")
             poll("C")
             self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*2)
+            # Same IP & GW IP, different router MAC -> must trigger restart
+            poll("C", gw="192.168.5.1", mac="aa:bb:cc:dd:ee:02")
+            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*3)
+            # Incomplete MAC ("-") must NOT falsely trigger restart
+            (root/"stamp").write_text("0")
+            poll("C", gw="192.168.5.1", mac="-")
+            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*3)
+
+    def test_route_guard_partial_failure_does_not_starve_other_routes(self):
+        table = {net("0.0.0.0/0"): ("192.168.5.1", "UG", "en0")}
+        scoped = {}
+        def snapshot(defaults):
+            defaults.update(scoped)
+            return table.copy()
+
+        def flaky_change(action, dest, gw, *flags):
+            if "-ifscope" in flags:
+                iface = flags[flags.index("-ifscope") + 1]
+                key = (dest.version, iface)
+                if action == "delete":
+                    scoped.pop(key, None)
+                else:
+                    scoped[key] = (gw, "UG1I", iface)
+                return
+            if action == "add" and dest == net("10.0.0.0/8"):
+                raise RuntimeError("transient route add failure")
+            if action == "delete":
+                table.pop(dest, None)
+            else:
+                table[dest] = (gw, "U1B" if "-blackhole" in flags else "U1", "lo0" if "-blackhole" in flags else "en0")
+
+        holes = [net("10.0.0.0/8"), net("38.189.49.29/32")]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(guard, "STATE", Path(tmp)/"owned"), \
+                patch.object(guard, "routes", snapshot), patch.object(guard, "change", flaky_change):
+            guard.reconcile("arm")
+            with self.assertRaises(RuntimeError):
+                guard.reconcile("sync", holes)
+            # 38.189.49.29/32 MUST still have been installed even though 10.0.0.0/8 failed
+            self.assertIn(net("38.189.49.29/32"), table)
+            self.assertEqual(table[net("38.189.49.29/32")][0], "192.168.5.1")
+            # Failed key must be rolled back from owned state
+            owned = __import__("json").loads((Path(tmp)/"owned").read_text())
+            self.assertNotIn("10.0.0.0/8", owned)
+            self.assertIn("38.189.49.29/32", owned)
+
+    def test_harden_claude_residential_config_and_singbox_check(self):
+        base_cfg = __import__("json").loads((ROOT/"config/sing-box.json").read_text())
+        # Inject legacy issues: info log, WireGuard 192.168.99.0/24, duplicate qq.com rules
+        base_cfg["log"]["level"] = "info"
+        base_cfg["inbounds"][0]["route_exclude_address"] = ["10.0.0.0/8", "192.168.99.0/24"]
+        base_cfg["dns"]["rules"].append({"server": "direct-dns-1", "domain_suffix": ["qq.com"]})
+        base_cfg["dns"]["rules"].append({"server": "direct-dns-1", "domain_suffix": ["qq.com", "edu.cn"]})
+        out = harden.transform_config(base_cfg, active_node_ips=["38.189.49.29"])
+        self.assertEqual(out["log"]["level"], "warn")
+        excl = out["inbounds"][0]["route_exclude_address"]
+        self.assertNotIn("192.168.99.0/24", excl)
+        self.assertIn("38.189.49.29/32", excl)
+        # Only one qq.com rule survives (the superset)
+        qq_dns = [r for r in out["dns"]["rules"] if "qq.com" in (r.get("domain_suffix") or [])]
+        self.assertEqual(len(qq_dns), 1)
+        self.assertIn("edu.cn", qq_dns[0]["domain_suffix"])
+        # Claude domain & process rules come BEFORE geosite-cn / geoip-cn
+        r_rules = out["route"]["rules"]
+        idx_claude = next(i for i, r in enumerate(r_rules) if "claude.ai" in (r.get("domain_suffix") or []))
+        idx_proc = next(i for i, r in enumerate(r_rules) if any("SunBrowser" in p for p in (r.get("process_path_regex") or [])))
+        idx_cn = next(i for i, r in enumerate(r_rules) if r.get("rule_set") == ["geoip-cn"])
+        self.assertLess(idx_claude, idx_cn)
+        self.assertLess(idx_proc, idx_cn)
+        # Validate against live sing-box & route-guard if present
+        if Path("/usr/local/libexec/v2rayn-tun/sing-box").exists():
+            harden.validate_config(out, Path("/usr/local/libexec/v2rayn-tun/sing-box"), ROOT/"daemon/route-guard.py")
+
+    def test_clients_guard_patterns(self):
+        names = {p for p, _ in clients_guard.WATCH}
+        for required in ("SunBrowser", "AdsPower Global", "claude", "claude.exe", "Claude"):
+            self.assertIn(required, names)
 
     def test_no_catchall(self):
         config = {"route": {"rules": [{"process_name": [], "outbound": perapp.NODE_TAG},

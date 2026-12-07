@@ -9,18 +9,51 @@ RUN_CONF="$BASE/config.run.json"
 GUARD="$BASE/route-guard.py"
 EXCL_CONF="$BASE/config.excludes.json"
 LOG=/var/log/v2rayn-tun.log
-POLL=5
+POLL=3
 BOUND_STATE=/var/run/v2rayn-tun.bound
 GAP_CHECK=/var/run/v2rayn-tun.gap-check
+MANUAL_OFF=/var/run/v2rayn-tun.manual-off
 MTU_FLAG="__USER_HOME__/Library/Application Support/v2rayN/tun-mtu"
-# TUN 排除清单（用户可编辑）。校园网 10.0.0.0/8 和 WireGuard 段都在这里。
+# TUN 排除清单（用户可编辑）。校园网 10.0.0.0/8 放这里。
 EXCLUDE_FILE="__USER_HOME__/.v2rayn-tun/tun-exclude.txt"
+# v2rayN 当前生成的 xray 配置：自动提取活跃节点 IP 加入旁路，订阅换 IP 后不用手动同步
+XRAY_CONF="__USER_HOME__/Library/Application Support/v2rayN/binConfigs/config.json"
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>"$LOG"; }
 
 # v2rayN 进程是否存活 —— 用来区分"代理暂时不可用"和"用户主动退出"
 v2rayn_alive() {
     /usr/bin/pgrep -x v2rayN >/dev/null 2>&1
+}
+
+# TUN 应该处于激活状态: v2rayN 在运行且未显式手动关闭
+tun_wanted() {
+    v2rayn_alive && [ ! -f "$MANUAL_OFF" ]
+}
+
+# 读取当前默认出口的接口、IPv4 地址、网关 IP 与网关 MAC
+read_net_snapshot() {
+    local iface="" gw="-" addr="-" mac="-"
+    read -r iface gw <<EOF
+$(/sbin/route -n get default 2>/dev/null | awk '
+    /interface:/ { i = $2 }
+    /gateway:/   { g = $2 }
+    END { if (i != "") print i, (g != "" ? g : "-") }')
+EOF
+    if [ -n "$iface" ]; then
+        addr=$(/sbin/ifconfig "$iface" 2>/dev/null | awk '/inet /{print $2; exit}')
+        [ -z "$addr" ] && addr="-"
+        if [ "$gw" != "-" ]; then
+            mac=$(/usr/sbin/arp -n "$gw" 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "at") { print $(i+1); exit }}')
+            case "$mac" in
+                *:*:*) ;;
+                *) mac="-" ;;
+            esac
+        fi
+    else
+        iface="offline"
+    fi
+    echo "$iface $addr $gw $mac"
 }
 
 # 进程存活但 utun 已被系统撤掉时，也要重建。
@@ -33,27 +66,29 @@ sb_alive() {
 }
 
 # 依据用户开关生成实际使用的配置; 校验不过就回退
-# 把 $EXCLUDE_FILE 里的网段合并进 route_exclude_address，并保证
-# 「目标=排除网段 -> direct」的规则存在。
+# 把 $EXCLUDE_FILE 里的网段 + v2rayN 当前活跃节点 IP（未开跳板模式时）合并进
+# route_exclude_address，并保证「目标=排除网段 -> direct」的规则存在。
 #
 # ⚠️ 必须每次启动都做，不能只在装的时候写一次：
-#    fix-loop.sh / per-app-routing.py 会重写 route_exclude_address，
-#    只留节点 IP。如果不在这里兜底，排除清单会被冲掉，
-#    校园网和 WireGuard 就又被 TUN 吃走了。
+#    fix-loop.sh / per-app-routing.py 会重写 route_exclude_address；
+#    v2rayN 订阅更新也可能更换节点 IP。
 apply_excludes() {
     [ -f "$RUN_CONF" ] || return 0
-    /usr/bin/python3 - "$RUN_CONF" "$EXCLUDE_FILE" <<'PYEOF' 2>/dev/null || true
-import json, os, sys, collections
+    /usr/bin/python3 - "$RUN_CONF" "$EXCLUDE_FILE" "$XRAY_CONF" <<'PYEOF' 2>/dev/null || true
+import ipaddress, json, os, sys, collections
 
-conf, excl_file = sys.argv[1], sys.argv[2]
+conf, excl_file, xray_conf = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(conf, encoding="utf-8"), object_pairs_hook=collections.OrderedDict)
 
 tun = next((i for i in d.get("inbounds", []) if i.get("type") == "tun"), None)
 if tun is None:
     raise SystemExit(0)
 
-# 现有排除（来自 config.json 的节点 IP）
-excl = list(tun.get("route_exclude_address") or [])
+# 现有排除（来自 config.json 的节点 IP），去重保序
+excl = []
+for item in (tun.get("route_exclude_address") or []):
+    if item and item not in excl:
+        excl.append(item)
 
 # 加上用户清单
 if os.path.exists(excl_file):
@@ -61,6 +96,38 @@ if os.path.exists(excl_file):
         line = line.split("#")[0].strip()
         if line and line not in excl:
             excl.append(line)
+
+# 未启用 jump 跳板出站时，自动把 v2rayN 当前活跃节点的服务器 IP 加入排除清单，
+# 防止订阅更换 IP 后 xray 连节点缺旁路路由。
+jump_active = any(o.get("tag") == "jump" for o in d.get("outbounds", []))
+if not jump_active and os.path.exists(xray_conf):
+    try:
+        xc = json.load(open(xray_conf, encoding="utf-8"))
+        for ob in xc.get("outbounds", []):
+            if ob.get("tag") != "proxy":
+                continue
+            s = ob.get("settings") or {}
+            candidates = []
+            if isinstance(s.get("address"), str):
+                candidates.append(s["address"])
+            for v in s.get("vnext") or []:
+                if isinstance(v, dict) and isinstance(v.get("address"), str):
+                    candidates.append(v["address"])
+            for srv in s.get("servers") or []:
+                if isinstance(srv, dict) and isinstance(srv.get("address"), str):
+                    candidates.append(srv["address"])
+            for addr in candidates:
+                try:
+                    ip = ipaddress.ip_address(addr.strip())
+                except ValueError:
+                    continue
+                if ip.is_loopback or ip.is_private:
+                    continue
+                cidr = f"{ip}/{ip.max_prefixlen}"
+                if cidr not in excl:
+                    excl.append(cidr)
+    except Exception:
+        pass
 
 tun["route_exclude_address"] = excl
 
@@ -121,17 +188,34 @@ PYEOF
 SB_PID=""
 TUN_ADDR=""
 GUARD_OFF=0
+BOUND_IF=""
+BOUND_ADDR=""
+BOUND_GW=""
+BOUND_MAC=""
+OFFLINE_SEEN=0
+
+sync_routes() {
+    local err
+    if ! err=$(/usr/bin/python3 "$GUARD" sync "$EXCL_CONF" 2>&1); then
+        log "断流路由同步失败: ${err:-unknown}，稍后重试"
+        return 1
+    fi
+    return 0
+}
 
 start_tun() {
-    local info iface addr
-    [ -n "$SB_PID" ] && stop_tun
+    local info iface addr gw mac err
+    [ -n "$SB_PID" ] && stop_tun restart
     info=$(prepare_conf)
     /usr/sbin/chown root:wheel "$RUN_CONF" 2>/dev/null
     /bin/chmod 644 "$RUN_CONF" 2>/dev/null
-    /bin/cp "$RUN_CONF" "$EXCL_CONF" &&
-        /usr/bin/python3 "$GUARD" prepare "$RUN_CONF" &&
-        "$SINGBOX" check -c "$RUN_CONF" &&
-        /usr/bin/python3 "$GUARD" sync "$EXCL_CONF" || return 1
+    if ! /bin/cp "$RUN_CONF" "$EXCL_CONF" ||
+       ! err=$(/usr/bin/python3 "$GUARD" prepare "$RUN_CONF" 2>&1) ||
+       ! "$SINGBOX" check -c "$RUN_CONF" >>"$LOG" 2>&1; then
+        log "准备 sing-box 配置失败: ${err:-check failed}"
+        return 1
+    fi
+    sync_routes || return 1
 
     TUN_ADDR=$(/usr/bin/python3 -c 'import json,sys; print(next(i for i in json.load(open(sys.argv[1]))["inbounds"] if i["type"] == "tun")["address"][0].split("/")[0])' "$RUN_CONF") || return 1
     # 在实际重建窗口查内核决定，不向测试地址发包。
@@ -142,26 +226,37 @@ start_tun() {
         echo other-route > "$GAP_CHECK"
         log "重建窗口测试地址未全部命中黑洞，请检查其他 VPN 的更具体路由"
     fi
-    iface=$(/sbin/route -n get default 2>/dev/null | awk '/interface:/{print $2}')
-    addr=$(/sbin/ifconfig "$iface" 2>/dev/null | awk '/inet /{print $2; exit}')
+    read -r iface addr gw mac <<EOF
+$(read_net_snapshot)
+EOF
     "$SINGBOX" run -c "$RUN_CONF" >>"$LOG" 2>&1 &
     SB_PID=$!
     for _ in {1..20}; do
         if sb_alive; then
-            # 记启动前的快照，启动期间再次切网也会被 dnsguard 察觉。
-            echo "${iface:-offline} ${addr:--}" > "$BOUND_STATE.new" && /bin/mv -f "$BOUND_STATE.new" "$BOUND_STATE"
-            log "TUN 已就绪 sing-box pid=$SB_PID ($info)"
+            # 记启动前的快照，启动期间再次切网也会被本循环或 dnsguard 察觉。
+            BOUND_IF="$iface"
+            BOUND_ADDR="$addr"
+            BOUND_GW="$gw"
+            BOUND_MAC="$mac"
+            OFFLINE_SEEN=0
+            echo "$iface $addr $gw $mac" > "$BOUND_STATE.new" && /bin/mv -f "$BOUND_STATE.new" "$BOUND_STATE"
+            log "TUN 已就绪 sing-box pid=$SB_PID ($info net=$iface/$addr/$gw)"
+            # TUN 就绪后再唤醒 dnsguard 纠偏新网络的 on-link DNS，切勿在 stop_tun 期间唤醒
+            /bin/launchctl kickstart -k system/com.local.v2rayn-dnsguard 2>/dev/null || true
             return 0
         fi
         kill -0 "$SB_PID" 2>/dev/null || break
         sleep 0.5
     done
     log "sing-box 或 TUN 接口未就绪，稍后重试"
-    stop_tun
+    stop_tun restart
     return 1
 }
 
+# $1 = "exit" 时表示代理真正下线，需要唤醒 dnsguard 还原 DNS；
+# $1 = "restart" / "signal" 时黑洞保持武装且不唤醒 dnsguard，避免竞态。
 stop_tun() {
+    local mode="${1:-restart}"
     if [ -n "$SB_PID" ] && kill -0 "$SB_PID" 2>/dev/null; then
         kill "$SB_PID" 2>/dev/null
         for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -169,18 +264,19 @@ stop_tun() {
             sleep 0.5
         done
         kill -9 "$SB_PID" 2>/dev/null
-        log "TUN 已停止 sing-box pid=$SB_PID"
+        log "TUN 已停止 sing-box pid=$SB_PID (mode=$mode)"
     fi
     SB_PID=""
     /bin/rm -f "$BOUND_STATE"
-    # 立刻触发网络守护, 让它在代理下线时把 DNS 还原成原样。
-    # 否则要等它下一次 30 秒轮询, 期间系统会残留一处非用户设置的 DNS。
-    /bin/launchctl kickstart -k system/com.local.v2rayn-dnsguard 2>/dev/null || true
+    if [ "$mode" = "exit" ]; then
+        # 代理下线并撤掉保护后立刻通知 dnsguard 还原系统 DNS，避免等 30 秒轮询
+        /bin/launchctl kickstart -k system/com.local.v2rayn-dnsguard 2>/dev/null || true
+    fi
 }
 
 cleanup() {
-    log "收到退出信号, 撤掉 TUN"
-    stop_tun
+    log "收到退出信号, 停止 sing-box (黑洞路由保持武装防泄漏)"
+    stop_tun signal
     exit 0
 }
 trap cleanup TERM INT
@@ -188,18 +284,52 @@ trap cleanup TERM INT
 log "=== v2rayn-tun 守护启动 ==="
 
 while true; do
-    if v2rayn_alive; then
+    if tun_wanted; then
         GUARD_OFF=0
         if sb_alive; then
-            # DHCP 或默认网关变化时，刷新节点和内网的旁路。
-            /usr/bin/python3 "$GUARD" sync "$EXCL_CONF" || log "断流路由同步失败，稍后重试"
+            read -r cur_if cur_addr cur_gw cur_mac <<EOF
+$(read_net_snapshot)
+EOF
+            if [ "$cur_if" = "offline" ] || [ "$cur_addr" = "-" ] || [ "$cur_gw" = "-" ]; then
+                if [ "$OFFLINE_SEEN" = "0" ]; then
+                    log "默认出口离线，保持黑洞路由武装等待恢复"
+                fi
+                OFFLINE_SEEN=1
+                sync_routes || true
+            else
+                need_rebuild=0
+                reason=""
+                if [ "$OFFLINE_SEEN" = "1" ]; then
+                    need_rebuild=1
+                    reason="离线后恢复 ($cur_if/$cur_addr/$cur_gw)"
+                elif [ -n "$BOUND_IF" ] && { [ "$cur_if" != "$BOUND_IF" ] || [ "$cur_addr" != "$BOUND_ADDR" ] || [ "$cur_gw" != "$BOUND_GW" ]; }; then
+                    need_rebuild=1
+                    reason="网络变化 $BOUND_IF/$BOUND_ADDR/$BOUND_GW -> $cur_if/$cur_addr/$cur_gw"
+                elif [ "$BOUND_MAC" != "-" ] && [ -n "$BOUND_MAC" ] && [ "$cur_mac" != "-" ] && [ "$cur_mac" != "$BOUND_MAC" ]; then
+                    need_rebuild=1
+                    reason="同网段网关切换 MAC $BOUND_MAC -> $cur_mac"
+                fi
+                if [ "$need_rebuild" = "1" ]; then
+                    # 给 DHCP/路由表 1 秒收敛，再原地重建 sing-box（全程黑洞保持武装，零泄漏）
+                    sleep 1
+                    log "$reason -> 原地重建 TUN"
+                    start_tun || sleep 2
+                else
+                    # 持续同步节点与内网旁路
+                    sync_routes || true
+                fi
+            fi
         elif /usr/bin/python3 "$GUARD" arm; then
             start_tun || sleep 2
         fi
     elif [ "$GUARD_OFF" = 0 ]; then
-        [ -n "$SB_PID" ] && stop_tun
+        [ -n "$SB_PID" ] && stop_tun restart
         if /usr/bin/python3 "$GUARD" off; then
             GUARD_OFF=1
+            log "已撤掉 TUN 与内核兜底路由"
+            /bin/launchctl kickstart -k system/com.local.v2rayn-dnsguard 2>/dev/null || true
+        else
+            log "⚠ 撤掉内核兜底路由失败，稍后重试"
         fi
     fi
     sleep "$POLL"

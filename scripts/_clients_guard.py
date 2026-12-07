@@ -28,10 +28,12 @@ WATCH = [
     #
     # 注意 AdsPower 的浏览器内核叫 SunBrowser, 不是 AdsPower;
     # Claude Code 的进程名是 claude, 不是 Terminal。
-    ("SunBrowser", "AdsPower 指纹浏览器 (Claude 专用)"),
-    ("AdsPower",   "AdsPower 客户端"),
-    ("claude",     "Claude Code (终端里跑的)"),
-    ("Claude",     "Claude 桌面端"),
+    ("SunBrowser",      "AdsPower 指纹浏览器 (Claude 专用)"),
+    ("AdsPower Global", "AdsPower 客户端"),
+    ("AdsPower",        "AdsPower 客户端 (旧版名)"),
+    ("claude",          "Claude Code (终端里跑的)"),
+    ("claude.exe",      "Claude Code (nvm/bun 二进制)"),
+    ("Claude",          "Claude 桌面端"),
 ]
 
 

@@ -205,11 +205,24 @@
     正确做法是在 sing-box 里加一条「目标=节点 IP → socks 跳板」的规则：
     **配置里保持真实地址，只在被卡住的那一跳加一层中继。**
 
+39. **★★ 绝不对带内核黑洞的 TUN 做自动 `bootout` / fail-open。★★**
+    2026-12-07 实测踩坑：`dnsguard.sh` 在切 Wi-Fi 后 14 秒触发自动 `bootout`，
+    撤掉 `sing-box` 却把 `route-guard.py` 的 4 条 `/1` 黑洞留在内核，导致全网永久死锁
+    （重启 TUN 无效、退出 v2rayN 无效，只有关机重启才能恢复），且违背原则 11。
+    正确做法：`run-tun.sh` 3 秒原地切网重建（黑洞全程武装、零泄漏），`dnsguard.sh`
+    只负责修 DNS 与拉起意外卸载的守护；手动撤 TUN 统一走 `scripts/tun-toggle.sh off`。
+    详见 [docs/30](docs/30-campus-wifi-blackhole-deadlock.md)。
+
 ## 常用命令
 
 ```bash
 # 服务端：横向比对多台服务器的一致性（差异行标 ⚠）
 skills/deploy-us-proxy/scripts/vps-compare.sh <server1> <server2>
+
+# 客户端：Claude 家宽 6 层核验 & TUN 安全控制
+python3 scripts/harden-claude-residential.py check
+./scripts/tun-toggle.sh status
+sudo ./scripts/tun-toggle.sh restart
 
 # 客户端：TUN 健康检查与三层定位
 skills/macos-tun-no-proxy/scripts/diagnose.sh --node-ip <IP> --node-port 8443 --sni <SNI>

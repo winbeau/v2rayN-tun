@@ -36,6 +36,7 @@
 | [26](26-expose-ssh.md) | 公网 SSH 挂着但本地看着正常 | **本地进程活着 ≠ 外面能连** —— 去跳板机抓 banner 才算验收，`status`/`heal` 现已这么做。 |
 | [27](27-github-via-node.md) | GitHub 只在住宅线上不通 | **一条线通不通要看目标** —— 住宅线到 `140.82.x:443` 只握手没回音，给 GitHub 单开一个 CN2 出口即可。 |
 | [28](28-node-jump.md) | 节点入口被本地网络封掉 | **只把「连节点那一跳」绕到跳板机** —— v2rayN 里仍是真实 IP，出口 IP 不变。 |
-| [29](29-fail-open.md) | 断联不许连累国内 | **国内「直连」也是 sing-box 在转发** —— 代理连续 90 秒不通就自动撤 TUN，国内立刻恢复。 |
+| [29](29-fail-open.md) | ~~断联不许连累国内（fail-open）~~ | **已废止**：自动 `bootout` 留着内核黑洞导致切网死锁，见 [30](30-campus-wifi-blackhole-deadlock.md)。 |
+| [30](30-campus-wifi-blackhole-deadlock.md) | 校园网切 Wi-Fi 后全网黑洞死锁 | **禁止自动 fail-open**：`bootout` 留着 4 条 `/1` 黑洞会永久锁死全网；改为 3 秒原地重建 + Claude/家宽 6 层加固。 |
 
 另见 [toolbox](toolbox.md) —— 实际定位问题时用过的命令。

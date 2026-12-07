@@ -171,18 +171,28 @@ def reconcile(mode, holes=()):
                 table.pop(net)
         del owned[key]
         save(owned)
+    errors = []
     for key, gateway in wanted.items():
         net, row, scope = lookup(key)
         if key in owned or row:
             continue
         owned[key] = gateway
         save(owned)  # journal before add so an interrupted run can recover
-        change("add", net, gateway, *scope, "-proto1")
+        try:
+            change("add", net, gateway, *scope, "-proto1")
+        except RuntimeError as exc:
+            # 切网瞬间的单条路由失败（如暂态 unreachable/File exists）不能中断整个循环，
+            # 否则排在后面的活跃节点 /32 旁路会被饿死。回滚该条并继续同步其余路由。
+            owned.pop(key, None)
+            save(owned)
+            errors.append(str(exc))
     if mode == "off":
         for net in HALVES:
             if ours(table.get(net), LOOP[net.version], True):
                 change("delete", net, LOOP[net.version])
         STATE.unlink(missing_ok=True)
+    if errors:
+        raise RuntimeError("; ".join(errors))
 
 
 def main():
