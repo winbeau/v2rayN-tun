@@ -97,16 +97,16 @@ restore_dns() {
         if [ -f "$ORIG_DNS" ]; then
             orig=$(/bin/cat "$ORIG_DNS")
             /usr/sbin/networksetup -setdnsservers "$svc" $orig
-            log "$reason -> 还原 DNS「$svc」为原值: $orig"
+            log "$reason -> 还原 DNS「${svc}」为原值: $orig"
         else
             orig="Empty"
             /usr/sbin/networksetup -setdnsservers "$svc" Empty
-            log "$reason -> DNS「$svc」还原为自动 (无原值记录)"
+            log "$reason -> DNS「${svc}」还原为自动 (无原值记录)"
         fi
         flush_dns
         sleep 1
     elif [ -f "$ORIG_DNS" ]; then
-        log "$reason, 但当前 DNS「$cur」不是我们设的值, 不动它"
+        log "$reason, 但当前 DNS「${cur}」不是我们设的值, 不动它"
     fi
     /bin/rm -f "$ORIG_DNS"
 }
@@ -194,10 +194,10 @@ SVC=$(svc_for_if "$PRIMARY_IF")
 if [ ! -f "$ORIG_DNS" ]; then
     ORIG=$(get_dns "$SVC")
     /bin/echo "$ORIG" > "$ORIG_DNS"
-    log "记录原始 DNS「$SVC」= $ORIG"
+    log "记录原始 DNS「${SVC}」= $ORIG"
 fi
 
-log "接口 $PRIMARY_IF / 服务「$SVC」: $REASON -> 改回公网 DNS"
+log "接口 $PRIMARY_IF / 服务「${SVC}」: $REASON -> 改回公网 DNS"
 
 /usr/sbin/networksetup -setdnsservers "$SVC" $DESIRED_DNS
 flush_dns

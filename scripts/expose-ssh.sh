@@ -236,7 +236,7 @@ cmd_heal() {
     if [ -f "$PLIST" ]; then
         launchctl bootstrap "gui/$(id -u)" "$PLIST" || { say "✗ launchd 装载失败"; return 1; }
     else
-        say "✗ 没有 $PLIST，先跑 on"; return 1
+        say "✗ 没有 ${PLIST}，先跑 on"; return 1
     fi
     for _ in 1 2 3 4 5 6; do
         sleep 3

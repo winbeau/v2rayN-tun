@@ -130,7 +130,7 @@ on)
         sleep 1
     done
     nc -z -G 2 127.0.0.1 "$PORT" >/dev/null 2>&1 || die "ssh -D 没起来（$JUMP 不通？）"
-    echo "  ✓ 跳板 socks 127.0.0.1:$PORT 已就绪（经 $JUMP）"
+    echo "  ✓ 跳板 socks 127.0.0.1:$PORT 已就绪（经 ${JUMP}）"
     apply on
     sleep 8
     echo "  出口: $(curl -s --max-time 20 https://api.ipify.org || echo '?')"
