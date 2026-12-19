@@ -32,6 +32,7 @@
 - **TUN 覆盖路由吃掉 `10/8`**：`auto_route` 下发的 `8.0.0.0/5` 覆盖了整个 `10.0.0.0/8`，导致校园网、路由器后台、WireGuard 对端全进 TUN。
   - 排除网段写在 `~/.v2rayn-tun/tun-exclude.txt`（目前保留 `10.0.0.0/8`），`run-tun.sh` 每次启动合并进 `route_exclude_address` 并交给 `route-guard.py` 维护旁路。
 - **⚠️ 严禁把 WireGuard 隧道段 `192.168.99.0/24` 放进排除清单**：排除清单的语义是「走物理网卡 `en0` 直连」，与 `wg-quick` 的 `192.168.99.0/24 → utun*` 同前缀互相覆盖，会把整个 NAS 隧道踢出 WireGuard。
+  - **运行期守卫（2026-12-19）**：`apply_excludes()` 合并 `route_exclude_address` 时会丢掉任何与 `192.168.99.0/24` 重叠的网段（来源不限：`config.json` / `tun-exclude.txt` / 自动节点 IP）；TUN 就绪后再用 `route -n get 192.168.99.1` 自检，非 `utun*` 只记 warning、不改路由。
 - **EasyConnect DNS 环路 & 日志爆盘防护**：
   - 国内 DNS 统一走 **AliDNS HTTPS (DoH)**（`dns.alidns.com`，经 `hosts-dns` 预解析），避免传统 UDP 53 与 EasyConnect 形成环路。
   - 环路与 `log.level = info` 曾先后把 `/var/log/v2rayn-tun.log` 撑到 4.1 GB 和 1.8 GB（且 `/etc/newsyslog.conf` 会被 macOS 更新覆盖）。现线上统一 `log.level = warn`，轮转规则固定写入 `/etc/newsyslog.d/v2rayn-tun.conf`（50MB × 3，bzip2）。

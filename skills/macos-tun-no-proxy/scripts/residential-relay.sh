@@ -33,7 +33,7 @@ collect_targets() {
     links=$(curl -s --max-time 10 "$SUB")
     # 订阅服务本身要出网，网断了就退回它上次落盘的缓存
     [ -n "$links" ] || links=$(cat "$HOME/.v2rayn-tun/subcache/sub.txt" 2>/dev/null)
-    [ -n "$links" ] || die "订阅服务和缓存都没有住宅线路（$SUB）"
+    [ -n "$links" ] || die "订阅服务和缓存都没有住宅线路（${SUB}）"
     echo "$links" | grep -oE '@[0-9.]+:[0-9]+' | sed 's/^@//' | sort -u |
     awk -v base="$BASE_PORT" '{ printf "%d %s\n", base + NR - 1, $0 }'
 }
@@ -69,7 +69,7 @@ DB="$HOME/Library/Application Support/v2rayN/guiConfigs/guiNDB.db"
 # 必须让 v2rayN 先退出，否则它退出时会用内存里的值覆盖回去。
 repoint() {
     local want="$1"   # point|restore
-    [ -s "$TARGETS" ] || die "缺少 $TARGETS（先跑 on）"
+    [ -s "$TARGETS" ] || die "缺少 ${TARGETS}（先跑 on）"
     osascript -e 'quit app "v2rayN"' >/dev/null 2>&1
     for _ in $(seq 1 20); do pgrep -x v2rayN >/dev/null || break; sleep 0.5; done
     pgrep -x v2rayN >/dev/null && die "v2rayN 没退掉，先手动退出再跑"
@@ -117,7 +117,7 @@ off)
     pkill -f -- "-L $BASE_PORT:" 2>/dev/null
     ;;
 run)
-    [ -s "$TARGETS" ] || die "缺少 $TARGETS（先跑 on）"
+    [ -s "$TARGETS" ] || die "缺少 ${TARGETS}（先跑 on）"
     args=()
     while read -r port dest; do
         args+=(-L "$port:$dest")

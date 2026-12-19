@@ -74,10 +74,30 @@ sb_alive() {
 #    v2rayN 订阅更新也可能更换节点 IP。
 apply_excludes() {
     [ -f "$RUN_CONF" ] || return 0
-    /usr/bin/python3 - "$RUN_CONF" "$EXCLUDE_FILE" "$XRAY_CONF" <<'PYEOF' 2>/dev/null || true
-import ipaddress, json, os, sys, collections
+    /usr/bin/python3 - "$RUN_CONF" "$EXCLUDE_FILE" "$XRAY_CONF" "$LOG" <<'PYEOF' 2>/dev/null || true
+import ipaddress, json, os, sys, collections, time
 
-conf, excl_file, xray_conf = sys.argv[1], sys.argv[2], sys.argv[3]
+conf, excl_file, xray_conf, log_file = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+
+# 绝不允许进 route_exclude_address 的网段：这些是别的隧道自己的段，
+# 排除的语义是「走物理网卡」，会和 wg-quick 的同前缀路由互相覆盖（docs/02）。
+FORBIDDEN_EXCLUDES = ("192.168.99.0/24",)
+_forbidden = [ipaddress.ip_network(x, strict=False) for x in FORBIDDEN_EXCLUDES]
+
+def _record(msg):
+    try:
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+def _allowed(entry):
+    """与 FORBIDDEN_EXCLUDES 有任何重叠（相同 / 更具体 / 更笼统）都拒绝。"""
+    try:
+        n = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return False
+    return not any(n.overlaps(f) for f in _forbidden)
 d = json.load(open(conf, encoding="utf-8"), object_pairs_hook=collections.OrderedDict)
 
 tun = next((i for i in d.get("inbounds", []) if i.get("type") == "tun"), None)
@@ -87,15 +107,23 @@ if tun is None:
 # 现有排除（来自 config.json 的节点 IP），去重保序
 excl = []
 for item in (tun.get("route_exclude_address") or []):
-    if item and item not in excl:
-        excl.append(item)
+    if not item or item in excl:
+        continue
+    if not _allowed(item):
+        _record("⚠ route_exclude_address 丢弃禁止网段 " + item + "（来自 config.json，会和 WireGuard 抢同前缀路由）")
+        continue
+    excl.append(item)
 
 # 加上用户清单
 if os.path.exists(excl_file):
     for line in open(excl_file, encoding="utf-8"):
         line = line.split("#")[0].strip()
-        if line and line not in excl:
-            excl.append(line)
+        if not line or line in excl:
+            continue
+        if not _allowed(line):
+            _record("⚠ route_exclude_address 丢弃禁止网段 " + line + "（来自 tun-exclude.txt，会和 WireGuard 抢同前缀路由）")
+            continue
+        excl.append(line)
 
 # 未启用 jump 跳板出站时，自动把 v2rayN 当前活跃节点的服务器 IP 加入排除清单，
 # 防止订阅更换 IP 后 xray 连节点缺旁路路由。
@@ -124,7 +152,7 @@ if not jump_active and os.path.exists(xray_conf):
                 if ip.is_loopback or ip.is_private:
                     continue
                 cidr = f"{ip}/{ip.max_prefixlen}"
-                if cidr not in excl:
+                if cidr not in excl and _allowed(cidr):
                     excl.append(cidr)
     except Exception:
         pass
@@ -194,6 +222,19 @@ BOUND_GW=""
 BOUND_MAC=""
 OFFLINE_SEEN=0
 
+# 自检：WireGuard 段必须还走 utun*。
+# 原则 29：TUN 下 ping / nc / curl time_connect 都是假信号，只能看 route get。
+# 只告警、不改路由（那属于 arlab-nas 那一侧）。
+check_wg_route() {
+    local dev
+    dev=$(/sbin/route -n get 192.168.99.1 2>/dev/null | awk '/interface:/{print $2}')
+    case "$dev" in
+        utun*) log "WireGuard 段自检通过: 192.168.99.1 -> $dev" ;;
+        "")    log "⚠ WireGuard 段自检: 192.168.99.1 无路由（WireGuard 可能没启动）" ;;
+        *)     log "⚠ WireGuard 段自检失败: 192.168.99.1 -> $dev（应为 utun*；检查 route_exclude_address 是否混入 192.168.99.0/24）" ;;
+    esac
+}
+
 sync_routes() {
     local err
     if ! err=$(/usr/bin/python3 "$GUARD" sync "$EXCL_CONF" 2>&1); then
@@ -241,6 +282,7 @@ EOF
             OFFLINE_SEEN=0
             echo "$iface $addr $gw $mac" > "$BOUND_STATE.new" && /bin/mv -f "$BOUND_STATE.new" "$BOUND_STATE"
             log "TUN 已就绪 sing-box pid=$SB_PID ($info net=$iface/$addr/$gw)"
+            check_wg_route
             # TUN 就绪后再唤醒 dnsguard 纠偏新网络的 on-link DNS，切勿在 stop_tun 期间唤醒
             /bin/launchctl kickstart -k system/com.local.v2rayn-dnsguard 2>/dev/null || true
             return 0

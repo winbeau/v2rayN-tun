@@ -50,7 +50,7 @@ echo "════════ 1. 造 v2rayN 路由项 ════════"
 python3 "$REPO/scripts/make-routing-profile.py"
 
 echo
-echo "════════ 2. 应用 sing-box 路由（国内出站：$CN_NODE） ════════"
+echo "════════ 2. 应用 sing-box 路由（国内出站：${CN_NODE}） ════════"
 cd "$REPO"
 ./scripts/per-app-routing.py apply --sub "$SUB" --cn-node "$CN_NODE"
 RC=$?

@@ -1,6 +1,8 @@
 import importlib.util
 import ipaddress
+import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -202,3 +204,32 @@ class Routes(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 guard.reconcile("arm")
             self.assertEqual(table, before)
+
+    def test_run_tun_apply_excludes_filters_wireguard_segment(self):
+        """run-tun.sh 合并排除清单时，必须丢掉与 WireGuard 段冲突的网段。"""
+        source = (ROOT / "daemon/run-tun.sh").read_text()
+        func = source[source.index("apply_excludes()"):]
+        start = func.index("<<'PYEOF'")
+        start = func.index("\n", start) + 1
+        script = func[start:func.index("\nPYEOF", start)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = json.loads((ROOT / "config/sing-box.json").read_text())
+            cfg["inbounds"][0]["route_exclude_address"] = ["10.0.0.0/8", "192.168.99.0/24"]
+            conf = root / "config.json"
+            conf.write_text(json.dumps(cfg))
+            excl_file = root / "tun-exclude.txt"
+            excl_file.write_text("# comment\n192.168.99.0/24\n10.0.0.0/8\n192.168.99.128/25\n")
+            log = root / "run.log"
+            subprocess.run(
+                [sys.executable, "-", str(conf), str(excl_file), str(root / "xray.json"), str(log)],
+                input=script, check=True, text=True, capture_output=True)
+            out = json.loads(conf.read_text())
+            excl = out["inbounds"][0]["route_exclude_address"]
+            self.assertNotIn("192.168.99.0/24", excl)
+            self.assertNotIn("192.168.99.128/25", excl)
+            self.assertIn("10.0.0.0/8", excl)   # 校园网必须保留
+            for r in out["route"]["rules"]:
+                if r.get("outbound") == "direct" and "ip_cidr" in r:
+                    self.assertNotIn("192.168.99.0/24", r["ip_cidr"])
+                    self.assertNotIn("192.168.99.128/25", r["ip_cidr"])
