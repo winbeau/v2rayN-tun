@@ -230,22 +230,40 @@ OFFLINE_SEEN=0
 # 持续多久（之前只有启动/停止记录，故障窗口内没有任何痕迹）。
 PROBE_TICK=0
 PROBE_STATE=""
+PROBE_BAD_SINCE=0
+PROBE_LAST=""
+
+# 清系统 DNS 缓存（负缓存/旧答案）：切网重建后、探针首次失败时都调用。
+flush_dns_cache() {
+    /usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true
+    /usr/bin/killall -HUP mDNSResponder >/dev/null 2>&1 || true
+}
+
+# 运行期探针：每 ~12 秒经 TUN 试 baidu / google / api.deepseek.com。
+# 只写日志 + 清 DNS 缓存，不做任何路由动作。
+# 失败时把现场一起记下来：三个目标各自的状态码 + 默认出口接口 + 系统 DNS。
 probe_net() {
-    local cn=0 net=0
-    /usr/bin/curl -s -o /dev/null --max-time 4 https://www.baidu.com 2>/dev/null && cn=1
-    /usr/bin/curl -s -o /dev/null --max-time 4 https://www.google.com/generate_204 2>/dev/null && net=1
-    if [ "$cn" = "1" ] && [ "$net" = "1" ]; then
-        [ "$PROBE_STATE" = "bad" ] && log "网络探针恢复 (国内=ok 国外=ok)"
+    local cn=0 net=0 ds=0 r1="" r2="" r3="" dur=0
+    r1=$(/usr/bin/curl -s -o /dev/null --max-time 4 -w '%{http_code}' https://www.baidu.com 2>/dev/null || true)
+    r2=$(/usr/bin/curl -s -o /dev/null --max-time 4 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null || true)
+    r3=$(/usr/bin/curl -s -o /dev/null --max-time 4 -w '%{http_code}' https://api.deepseek.com/anthropic/v1/messages 2>/dev/null || true)
+    case "$r1" in ''|000) ;; *) cn=1 ;; esac
+    case "$r2" in ''|000) ;; *) net=1 ;; esac
+    case "$r3" in ''|000) ;; *) ds=1 ;; esac
+    PROBE_LAST="baidu=${r1:-000} google=${r2:-000} deepseek=${r3:-000}"
+    if [ "$cn" = "1" ] && [ "$net" = "1" ] && [ "$ds" = "1" ]; then
+        if [ "$PROBE_STATE" = "bad" ]; then
+            dur=$(( $(/bin/date +%s) - ${PROBE_BAD_SINCE:-0} ))
+            log "网络探针恢复 (国内=ok 国外=ok deepseek=ok) 历时 ${dur}s"
+        fi
         PROBE_STATE=ok
     else
         if [ "$PROBE_STATE" != "bad" ]; then
-            # 一次解析失败会被 macOS 解析器负缓存很久（"全电脑断网"就是这么来的）。
-            # 首次失败立刻清缓存，让下一次查询重新走 sing-box 的 DNS。
-            /usr/bin/dscacheutil -flushcache >/dev/null 2>&1
-            /usr/bin/killall -HUP mDNSResponder >/dev/null 2>&1
-            log "⚠ 网络探针失败 (国内=$cn 国外=$net) -> 已清 DNS 缓存"
+            PROBE_BAD_SINCE=$(/bin/date +%s)
+            flush_dns_cache
+            log "⚠ 网络探针失败 (国内=$cn 国外=$net deepseek=$ds) -> 已清 DNS 缓存 | $PROBE_LAST | default_if=$(/sbin/route -n get default 2>/dev/null | awk '/interface:/{print $2}') | dns=$(/usr/sbin/scutil --dns 2>/dev/null | awk '/nameserver\[0\]/{printf "%s ", $3}' | sort -u)"
         elif [ $((PROBE_TICK % 10)) -eq 0 ]; then
-            log "⚠ 网络探针失败 (国内=$cn 国外=$net)"
+            log "⚠ 网络探针失败 (国内=$cn 国外=$net deepseek=$ds) | $PROBE_LAST"
         fi
         PROBE_STATE=bad
     fi
@@ -310,6 +328,9 @@ EOF
             echo "$iface $addr $gw $mac" > "$BOUND_STATE.new" && /bin/mv -f "$BOUND_STATE.new" "$BOUND_STATE"
             log "TUN 已就绪 sing-box pid=$SB_PID ($info net=$iface/$addr/$gw)"
             check_wg_route
+            # 切网前后那次解析失败会被 macOS 负缓存；重建完成立刻清一次，别等应用踩到。
+            flush_dns_cache
+            log "重建后已清系统 DNS 缓存"
             # TUN 就绪后再唤醒 dnsguard 纠偏新网络的 on-link DNS，切勿在 stop_tun 期间唤醒
             /bin/launchctl kickstart -k system/com.local.v2rayn-dnsguard 2>/dev/null || true
             return 0

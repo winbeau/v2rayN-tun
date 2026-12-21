@@ -228,13 +228,15 @@ class Routes(unittest.TestCase):
         end = source.index("\n}\n", start) + 3
         func = (source[start:end].replace("/usr/bin/curl", "curl")
                 .replace("/usr/bin/dscacheutil", "true")
-                .replace("/usr/bin/killall", "true"))
+                .replace("/usr/bin/killall", "true")
+                .replace("/sbin/route", "true")
+                .replace("/usr/sbin/scutil", "true"))
         with tempfile.TemporaryDirectory() as tmp:
             logf = Path(tmp) / "log"
             logf.write_text("")
             script = ("log() { echo \"$*\" >> \"$LOGFILE\"; }\n"
-                      "curl() { return \"$CURL_RC\"; }\n" + func +
-                      "\nPROBE_STATE=\nPROBE_TICK=0\n"
+                      "curl() { if [ \"$CURL_RC\" = 0 ]; then printf 200; else printf 000; fi; }\n" + func +
+                      "\nPROBE_STATE=\nPROBE_TICK=0\nPROBE_BAD_SINCE=0\n"
                       "CURL_RC=1; probe_net\nCURL_RC=1; probe_net\n"
                       "CURL_RC=0; probe_net\nCURL_RC=0; probe_net\n")
             subprocess.run(["/bin/bash", "-c", script], check=True,
@@ -250,6 +252,9 @@ class Routes(unittest.TestCase):
         base = json.loads((ROOT / "config/sing-box.json").read_text())
         out = fx.candidate(base)
         for s in out["dns"]["servers"]:
-            if s.get("tag") in ("local-local", "direct-dns-1"):
+            if s.get("tag") in ("local-local", "direct-dns-1", "remote-dns-1"):
                 self.assertEqual(s.get("type"), "tcp", s)
                 self.assertNotIn("path", s)
+        remote = next(s for s in out["dns"]["servers"] if s.get("tag") == "remote-dns-1")
+        self.assertEqual(remote.get("detour"), "proxy")
+        self.assertEqual(remote.get("server"), "cloudflare-dns.com")
