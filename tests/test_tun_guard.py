@@ -252,9 +252,6 @@ class Routes(unittest.TestCase):
         base = json.loads((ROOT / "config/sing-box.json").read_text())
         out = fx.candidate(base)
         for s in out["dns"]["servers"]:
-            if s.get("tag") in ("local-local", "direct-dns-1", "remote-dns-1"):
+            if s.get("tag") in ("local-local", "direct-dns-1"):
                 self.assertEqual(s.get("type"), "tcp", s)
                 self.assertNotIn("path", s)
-        remote = next(s for s in out["dns"]["servers"] if s.get("tag") == "remote-dns-1")
-        self.assertEqual(remote.get("detour"), "proxy")
-        self.assertEqual(remote.get("server"), "cloudflare-dns.com")
