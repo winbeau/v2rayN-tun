@@ -1,6 +1,6 @@
 # 技术风险登记表
 
-> 更新于 2026-12-07。聚焦当前线上架构的实际技术风险与已闭环项（用法、支付、注册环境不在本文范围）。
+> 更新于 2026-12-21。聚焦当前线上架构的实际技术风险与已闭环项（用法、支付、注册环境不在本文范围）。
 
 ## 当前风险清单
 
@@ -13,6 +13,7 @@
 | 5 | **EasyConnect 升级可能改变 DNS 行为** | 当前国内 DNS 走 AliDNS TCP 53 + `newsyslog.d` 限流已规避环路与爆盘 | ★ | 见 [02 切网与内网共存](02-network-switch-and-tun-stability.md) |
 | 6 | **商业节点未知 SNI 屏蔽 / 目标定向不通** | 已处理 `excalidraw.com` 与 `github.com`（`github-via-node.sh`） | ★ | 按 [04 节点排查](04-node-and-network-triage.md) 做「目标 × 出口」矩阵 |
 | 7 | **订阅转换服务单点** | `sub-server.py` 挂了会导致更新失败，已有节点不受影响 | ★ | 已内置 `~/.v2rayn-tun/subcache/` 缓存兜底 |
+| 8 | **本机编译/下载打满热点 → 假断网** | `cargo`/`rustc` 满核 + 热点满速下载会打爆 `utun` 队列，探针会误报 | ★ | 见 [02 §4](02-network-switch-and-tun-stability.md)：Cargo 并发硬限 4；探针 7s 超时 + 连续失败 2 次才动作 |
 
 ## 已闭环的高危项（不要再走回头路）
 

@@ -15,7 +15,7 @@
 - [run-tun.sh](../daemon/run-tun.sh) 每 3 秒监测 `iface + IP + gateway + gateway_mac` 以及 `offline → online` 跳变；检测到变化后等 1 秒收敛，**原地重启 `sing-box` 并执行 `route-guard.py sync`**，4 条内核 `/1` 黑洞全程不撤，零直连窗口；仅在 `TUN 已就绪` 后唤醒 `dnsguard.sh` 复核 DNS。
 - [run-tun.sh](../daemon/run-tun.sh) 的 `apply_excludes()` 在未开启跳板模式时自动把 `v2rayN` 当前活跃节点 IP 合并进旁路，订阅换 IP 不会丢路由。
 - [route-guard.py](../daemon/route-guard.py) 在切网瞬间若单条 `route add` 暂态失败，回滚该条并继续安装其余旁路，不饿死活跃住宅节点的 `/32` 路由。
-- [dnsguard.sh](../daemon/dnsguard.sh) 保留 15 秒防抖的切网兜底重启，并在 `v2rayN` 运行且未手动关闭时自动 `bootstrap` 意外卸载的 TUN 守护。
+- [dnsguard.sh](../daemon/dnsguard.sh) **不再 kickstart TUN**（切网交给 run-tun 的 3 秒原地重建），只在日志里记录变化；并在 `v2rayN` 运行且未手动关闭时自动 `bootstrap` 意外卸载的 TUN 守护。
 
 ## 2. 反面教训：为什么废止自动 `fail-open`（2026-12-06 ~ 12-07 事故）
 
@@ -38,3 +38,15 @@
   - **2026-12-21 从 DoH 改成 TCP 53**：校园网下 DoH 的 HTTP/2 长连接每 ~10 分钟就断一次（日志 `unexpected EOF` / `tls: bad record MAC`，单次卡 9–16 秒），一次解析失败还会被 macOS 负缓存，
     表现就是「全电脑断网」。切 TCP 后不再有 TLS 层连接复用的问题；`local-local` 与 `direct-dns-1` 一起改（脚本 `fix-easyconnect-dns.py` 负责改+校验+探针验证）。
   - 环路与 `log.level = info` 曾先后把 `/var/log/v2rayn-tun.log` 撑到 4.1 GB 和 1.8 GB（且 `/etc/newsyslog.conf` 会被 macOS 更新覆盖）。现线上统一 `log.level = warn`，轮转规则固定写入 `/etc/newsyslog.d/v2rayn-tun.conf`（50MB × 3，bzip2）。
+
+## 4. 抖动/假断网：本机编译打满热点 + 探针过敏（2026-12-21）
+
+- **先做空载对照**：节点 `38.58.57.146:10605` 直连 TCP 200~230ms，SOCKS/TUN 访问 `google/204` 0.90~1.08s —— 节点和热点本身没坏。
+- **现场**：`cargo` / `rustc` 满核编译把 `load average` 顶到 33~41（峰值 57）；同时 `en0` RX 16~18 MB/s 打爆手机热点缓冲与 `utun6` 队列（Send-Q 积压 573 KB），新连接连本地 TUN 握手都超时。
+- **探针把抖动放大**：原 `--max-time 4` 且单次超时就 `killall -HUP mDNSResponder` 清空整机 DNS 缓存（当天上午误触发 8 次）→ 偶发抖动变成全机冷解析卡顿。
+- **已修**（`67d08c8`，已部署）：
+  - 单次 `curl` 超时 `4s → 7s`；`PROBE_FAIL_STREAK` **连续失败 2 次**才记故障并动作；
+  - 全机正常、仅单条国外目标失败时**跳过清 DNS 缓存**（仅国内异常或 ≥2 目标同时失败才清）；
+  - 未改 DNS 设置（国内仍 AliDNS TCP 53，国外仍 DoH）。
+- **Cargo 并发硬限 4**（本机 12 核）：`~/.cargo/config.toml` 写 `[build] jobs = 4`；各 agent 全局指令要求 `-j 4` / `CARGO_BUILD_JOBS=4`、`nice -n 10`、禁止并发多个 `cargo`、`--test-threads=4`。
+- **探针日志（`96b1357`）**：三个目标 `baidu` / `google` / `api.deepseek.com`；首次失败带三个状态码 + 默认出口接口 + 系统 DNS；TUN 重建后自动清一次 DNS 缓存。
