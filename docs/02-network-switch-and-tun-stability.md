@@ -34,5 +34,7 @@
 - **⚠️ 严禁把 WireGuard 隧道段 `192.168.99.0/24` 放进排除清单**：排除清单的语义是「走物理网卡 `en0` 直连」，与 `wg-quick` 的 `192.168.99.0/24 → utun*` 同前缀互相覆盖，会把整个 NAS 隧道踢出 WireGuard。
   - **运行期守卫（2026-12-19）**：`apply_excludes()` 合并 `route_exclude_address` 时会丢掉任何与 `192.168.99.0/24` 重叠的网段（来源不限：`config.json` / `tun-exclude.txt` / 自动节点 IP）；TUN 就绪后再用 `route -n get 192.168.99.1` 自检，非 `utun*` 只记 warning、不改路由。
 - **EasyConnect DNS 环路 & 日志爆盘防护**：
-  - 国内 DNS 统一走 **AliDNS HTTPS (DoH)**（`dns.alidns.com`，经 `hosts-dns` 预解析），避免传统 UDP 53 与 EasyConnect 形成环路。
+  - 国内 DNS 统一走 **AliDNS TCP 53**（`dns.alidns.com`，经 `hosts-dns` 预解析），避免传统 UDP 53 与 EasyConnect 形成环路。
+  - **2026-12-21 从 DoH 改成 TCP 53**：校园网下 DoH 的 HTTP/2 长连接每 ~10 分钟就断一次（日志 `unexpected EOF` / `tls: bad record MAC`，单次卡 9–16 秒），一次解析失败还会被 macOS 负缓存，
+    表现就是「全电脑断网」。切 TCP 后不再有 TLS 层连接复用的问题；`local-local` 与 `direct-dns-1` 一起改（脚本 `fix-easyconnect-dns.py` 负责改+校验+探针验证）。
   - 环路与 `log.level = info` 曾先后把 `/var/log/v2rayn-tun.log` 撑到 4.1 GB 和 1.8 GB（且 `/etc/newsyslog.conf` 会被 macOS 更新覆盖）。现线上统一 `log.level = warn`，轮转规则固定写入 `/etc/newsyslog.d/v2rayn-tun.conf`（50MB × 3，bzip2）。

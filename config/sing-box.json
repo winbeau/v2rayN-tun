@@ -7,10 +7,9 @@
   "dns": {
     "servers": [
       {
-        "type": "https",
+        "type": "tcp",
         "tag": "local-local",
         "server": "dns.alidns.com",
-        "path": "/dns-query",
         "domain_resolver": "hosts-dns",
         "detour": "direct"
       },
@@ -23,10 +22,9 @@
         "detour": "proxy"
       },
       {
-        "type": "https",
+        "type": "tcp",
         "tag": "direct-dns-1",
         "server": "dns.alidns.com",
-        "path": "/dns-query",
         "domain_resolver": "hosts-dns",
         "detour": "direct"
       },

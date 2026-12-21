@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replace domestic UDP DNS with AliDNS HTTPS; keep routing and proxy nodes.
+"""Replace domestic DoH/UDP DNS with AliDNS over TCP 53; keep routing and proxy nodes.
 
 python3 scripts/fix-easyconnect-dns.py plan
 sudo python3 scripts/fix-easyconnect-dns.py apply
@@ -38,8 +38,8 @@ def candidate(original):
         if server.get('tag') in TAGS:
             tag = server['tag']
             server.clear()
-            server.update(type='https', tag=tag, server='dns.alidns.com',
-                          path='/dns-query', domain_resolver='hosts-dns', detour='direct')
+            server.update(type='tcp', tag=tag, server='dns.alidns.com',
+                          domain_resolver='hosts-dns', detour='direct')
     return config
 
 
@@ -153,7 +153,7 @@ def main():
         validate(candidate(json.loads((BASE / 'config.run.json').read_text())),
                  directory, 'runtime-candidate.json')
         probe(patched, directory)
-    print('Validated: local-local/direct-dns-1 -> AliDNS HTTPS (443).', flush=True)
+    print('Validated: local-local/direct-dns-1 -> AliDNS TCP (53).', flush=True)
     print('Routing, foreign DNS and all proxy outbounds are preserved.', flush=True)
     if args.mode == 'plan':
         print('Plan only; no live changes.')

@@ -243,3 +243,13 @@ class Routes(unittest.TestCase):
             self.assertEqual(len(lines), 2, lines)
             self.assertIn("失败", lines[0])
             self.assertIn("恢复", lines[1])
+
+    def test_domestic_dns_uses_plain_tcp_not_doh(self):
+        """国内 DNS 走 TCP 53 的 AliDNS，不再走 DoH（avoid HTTP/2 keepalive 断连）。"""
+        fx = load("fixdns", "scripts/fix-easyconnect-dns.py")
+        base = json.loads((ROOT / "config/sing-box.json").read_text())
+        out = fx.candidate(base)
+        for s in out["dns"]["servers"]:
+            if s.get("tag") in ("local-local", "direct-dns-1"):
+                self.assertEqual(s.get("type"), "tcp", s)
+                self.assertNotIn("path", s)

@@ -10,7 +10,7 @@
 | 2 | **退出 v2rayN 后裸连** | 退出 v2rayN 后 TUN 与 4 条黑洞撤销；此时再开 Claude 无保护 | ★★★ | `quit-guard`（按住 Cmd+Q 8 秒防误退）+ `tun-toggle.sh off` 先过 `_clients_guard.py` |
 | 3 | **住宅节点单点 / 校园网封入口** | 住宅入口可能被校园网临时封锁或单线波动 | ★★ | 断联时**保持黑洞阻断不泄漏**；确认本地封锁后启 `./scripts/node-jump.sh on` 绕跳板机（出口 IP 不变） |
 | 4 | **xray 崩溃不自动拉起** | `kill -9` 后 `10808` 下线，所有境外流量阻断（安全但需手动恢复） | ★★ | 设计上不擅自操作 v2rayN，显式可见且 fail-closed |
-| 5 | **EasyConnect 升级可能改变 DNS 行为** | 当前国内 DNS 走 AliDNS DoH + `newsyslog.d` 限流已规避环路与爆盘 | ★ | 见 [02 切网与内网共存](02-network-switch-and-tun-stability.md) |
+| 5 | **EasyConnect 升级可能改变 DNS 行为** | 当前国内 DNS 走 AliDNS TCP 53 + `newsyslog.d` 限流已规避环路与爆盘 | ★ | 见 [02 切网与内网共存](02-network-switch-and-tun-stability.md) |
 | 6 | **商业节点未知 SNI 屏蔽 / 目标定向不通** | 已处理 `excalidraw.com` 与 `github.com`（`github-via-node.sh`） | ★ | 按 [04 节点排查](04-node-and-network-triage.md) 做「目标 × 出口」矩阵 |
 | 7 | **订阅转换服务单点** | `sub-server.py` 挂了会导致更新失败，已有节点不受影响 | ★ | 已内置 `~/.v2rayn-tun/subcache/` 缓存兜底 |
 
