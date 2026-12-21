@@ -238,7 +238,13 @@ probe_net() {
         [ "$PROBE_STATE" = "bad" ] && log "网络探针恢复 (国内=ok 国外=ok)"
         PROBE_STATE=ok
     else
-        if [ "$PROBE_STATE" != "bad" ] || [ $((PROBE_TICK % 10)) -eq 0 ]; then
+        if [ "$PROBE_STATE" != "bad" ]; then
+            # 一次解析失败会被 macOS 解析器负缓存很久（"全电脑断网"就是这么来的）。
+            # 首次失败立刻清缓存，让下一次查询重新走 sing-box 的 DNS。
+            /usr/bin/dscacheutil -flushcache >/dev/null 2>&1
+            /usr/bin/killall -HUP mDNSResponder >/dev/null 2>&1
+            log "⚠ 网络探针失败 (国内=$cn 国外=$net) -> 已清 DNS 缓存"
+        elif [ $((PROBE_TICK % 10)) -eq 0 ]; then
             log "⚠ 网络探针失败 (国内=$cn 国外=$net)"
         fi
         PROBE_STATE=bad

@@ -226,7 +226,9 @@ class Routes(unittest.TestCase):
         source = (ROOT / "daemon/run-tun.sh").read_text()
         start = source.index("probe_net() {")
         end = source.index("\n}\n", start) + 3
-        func = source[start:end].replace("/usr/bin/curl", "curl")
+        func = (source[start:end].replace("/usr/bin/curl", "curl")
+                .replace("/usr/bin/dscacheutil", "true")
+                .replace("/usr/bin/killall", "true"))
         with tempfile.TemporaryDirectory() as tmp:
             logf = Path(tmp) / "log"
             logf.write_text("")
