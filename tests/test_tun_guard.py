@@ -32,36 +32,23 @@ class Routes(unittest.TestCase):
         self.assertNotIn("launchctl bootout", source)
         self.assertNotIn("v2rayn-failopen", source.replace("/bin/rm -f /var/run/v2rayn-failopen", ""))
 
-    def test_last_network_change_survives_debounce_and_failed_restart(self):
+    def test_dnsguard_logs_network_change_but_does_not_kickstart(self):
+        """切网交给 run-tun 的原地重建；dnsguard 只记录，不再 kickstart 整个守护。"""
         source = (ROOT/"daemon/dnsguard.sh").read_text()
+        self.assertNotIn('kickstart -k "$TUN_LABEL"', source)
         logic = source[source.index("BOUND=$("):source.index("# ================= 问题 1: DNS 回落到 on-link =================")]
-        logic = logic.replace('/bin/launchctl kickstart -k "$TUN_LABEL"', 'echo restart >> "$calls"; false')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"bound").write_text("en0 A 192.168.5.1 aa:bb:cc:dd:ee:01")
-            args = {"BOUND_STATE": str(root/"bound"), "RESTART_STAMP": str(root/"stamp"),
-                    "PRIMARY_IF": "en0", "TUN_LABEL": "system/com.local.v2rayn-tun",
-                    "calls": str(root/"calls")}
-            def poll(address, gw="192.168.5.1", mac="aa:bb:cc:dd:ee:01"):
-                subprocess.run(["/bin/bash", "-uc", "log() { :; }\n"+logic], check=True,
-                               env={**args, "CUR_ADDR": address, "CUR_GW": gw, "CUR_MAC": mac})
-            poll("B")
-            poll("C")
-            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"])
-            (root/"stamp").write_text("0")
-            poll("C")
-            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*2)
-            (root/"bound").write_text("en0 C 192.168.5.1 aa:bb:cc:dd:ee:01")
-            (root/"stamp").write_text("0")
-            poll("C")
-            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*2)
-            # Same IP & GW IP, different router MAC -> must trigger restart
-            poll("C", gw="192.168.5.1", mac="aa:bb:cc:dd:ee:02")
-            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*3)
-            # Incomplete MAC ("-") must NOT falsely trigger restart
-            (root/"stamp").write_text("0")
-            poll("C", gw="192.168.5.1", mac="-")
-            self.assertEqual((root/"calls").read_text().splitlines(), ["restart"]*3)
+            (root/"log").write_text("")
+            env = {"BOUND_STATE": str(root/"bound"), "PRIMARY_IF": "en0",
+                   "CUR_ADDR": "B", "CUR_GW": "192.168.5.1", "CUR_MAC": "aa:bb:cc:dd:ee:01",
+                   "LOGFILE": str(root/"log")}
+            script = "log() { echo \"$*\" >> \"$LOGFILE\"; }\n" + logic
+            subprocess.run(["/bin/bash", "-uc", script], check=True, env={**env})
+            recorded = (root/"log").read_text()
+            self.assertIn("网络变化", recorded)
+            self.assertNotIn("kickstart", recorded)
 
     def test_route_guard_partial_failure_does_not_starve_other_routes(self):
         table = {net("0.0.0.0/0"): ("192.168.5.1", "UG", "en0")}
@@ -233,3 +220,24 @@ class Routes(unittest.TestCase):
                 if r.get("outbound") == "direct" and "ip_cidr" in r:
                     self.assertNotIn("192.168.99.0/24", r["ip_cidr"])
                     self.assertNotIn("192.168.99.128/25", r["ip_cidr"])
+
+    def test_run_tun_probe_logs_only_state_transitions(self):
+        """探针只在 正常<->失败 切换时写日志，不刷屏。"""
+        source = (ROOT / "daemon/run-tun.sh").read_text()
+        start = source.index("probe_net() {")
+        end = source.index("\n}\n", start) + 3
+        func = source[start:end].replace("/usr/bin/curl", "curl")
+        with tempfile.TemporaryDirectory() as tmp:
+            logf = Path(tmp) / "log"
+            logf.write_text("")
+            script = ("log() { echo \"$*\" >> \"$LOGFILE\"; }\n"
+                      "curl() { return \"$CURL_RC\"; }\n" + func +
+                      "\nPROBE_STATE=\nPROBE_TICK=0\n"
+                      "CURL_RC=1; probe_net\nCURL_RC=1; probe_net\n"
+                      "CURL_RC=0; probe_net\nCURL_RC=0; probe_net\n")
+            subprocess.run(["/bin/bash", "-c", script], check=True,
+                           env={**__import__("os").environ, "LOGFILE": str(logf)})
+            lines = logf.read_text().splitlines()
+            self.assertEqual(len(lines), 2, lines)
+            self.assertIn("失败", lines[0])
+            self.assertIn("恢复", lines[1])

@@ -225,6 +225,27 @@ OFFLINE_SEEN=0
 # 自检：WireGuard 段必须还走 utun*。
 # 原则 29：TUN 下 ping / nc / curl time_connect 都是假信号，只能看 route get。
 # 只告警、不改路由（那属于 arlab-nas 那一侧）。
+# 运行期探针：TUN 就绪后每 ~12 秒从本机试一次国内/国外，只写日志、不做任何动作。
+# 目的：下次再出现「v2rayN 测试正常但全电脑断网」时，日志里能直接看到是哪个方向坏、
+# 持续多久（之前只有启动/停止记录，故障窗口内没有任何痕迹）。
+PROBE_TICK=0
+PROBE_STATE=""
+probe_net() {
+    local cn=0 net=0
+    /usr/bin/curl -s -o /dev/null --max-time 4 https://www.baidu.com 2>/dev/null && cn=1
+    /usr/bin/curl -s -o /dev/null --max-time 4 https://www.google.com/generate_204 2>/dev/null && net=1
+    if [ "$cn" = "1" ] && [ "$net" = "1" ]; then
+        [ "$PROBE_STATE" = "bad" ] && log "网络探针恢复 (国内=ok 国外=ok)"
+        PROBE_STATE=ok
+    else
+        if [ "$PROBE_STATE" != "bad" ] || [ $((PROBE_TICK % 10)) -eq 0 ]; then
+            log "⚠ 网络探针失败 (国内=$cn 国外=$net)"
+        fi
+        PROBE_STATE=bad
+    fi
+    PROBE_TICK=$((PROBE_TICK + 1))
+}
+
 check_wg_route() {
     local dev
     dev=$(/sbin/route -n get 192.168.99.1 2>/dev/null | awk '/interface:/{print $2}')
@@ -359,6 +380,12 @@ EOF
                 else
                     # 持续同步节点与内网旁路
                     sync_routes || true
+                    # 每 4 次轮询（POLL=3，约 12 秒）探一次国内/国外，只记日志
+                    if [ $((PROBE_TICK % 4)) -eq 0 ]; then
+                        probe_net
+                    else
+                        PROBE_TICK=$((PROBE_TICK + 1))
+                    fi
                 fi
             fi
         elif /usr/bin/python3 "$GUARD" arm; then

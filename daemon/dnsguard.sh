@@ -139,9 +139,10 @@ if ! /bin/launchctl print "$TUN_LABEL" >/dev/null 2>&1; then
     fi
 fi
 
-# ================= 问题 2: 本机地址/网关变化 -> 重启 TUN (兜底防线) =================
-# 只有 run-tun 在接口就绪后才更新基线。节流、抢占或重启失败不会吞掉变化。
-# BOUND_STATE 格式: "<iface> <addr> [gw] [gw_mac]" (向后兼容旧的 "<iface> <addr>")
+# ================= 问题 2: 本机地址/网关变化（只记录，不再重启 TUN）=================
+# 切网由 run-tun.sh 自己的 3 秒轮询原地重建（2~4s）。这里再 kickstart
+# 整个守护进程反而慢得多（实测 12~31s），且会和它自己的检测重复触发。
+# 所以这里只把变化写进日志，不做任何 kickstart。
 BOUND=$(/bin/cat "$BOUND_STATE" 2>/dev/null || true)
 if [ -n "${CUR_ADDR:-}" ] && [ -n "$BOUND" ]; then
     read -r B_IF B_ADDR B_GW B_MAC <<EOF
@@ -156,13 +157,7 @@ EOF
         NET_CHANGED=1
     fi
     if [ "$NET_CHANGED" = "1" ]; then
-        NOW=$(/bin/date +%s)
-        LAST_RESTART=$(/bin/cat "$RESTART_STAMP" 2>/dev/null || echo 0)
-        if [ "$NOW" -lt "$LAST_RESTART" ] || [ $((NOW - LAST_RESTART)) -ge 15 ]; then
-            /bin/echo "$NOW" > "$RESTART_STAMP"
-            log "网络变化 [$BOUND] -> [$PRIMARY_IF $CUR_ADDR ${CUR_GW:--} ${CUR_MAC:--}], 重启 TUN 让 sing-box 重新绑定出站"
-            /bin/launchctl kickstart -k "$TUN_LABEL" || log "重启失败，下次防抖结束后重试"
-        fi
+        log "网络变化 [$BOUND] -> [$PRIMARY_IF $CUR_ADDR ${CUR_GW:--} ${CUR_MAC:--}]（交给 run-tun 原地重建）"
     fi
 fi
 
