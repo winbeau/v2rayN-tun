@@ -232,21 +232,24 @@ PROBE_TICK=0
 PROBE_STATE=""
 PROBE_BAD_SINCE=0
 PROBE_LAST=""
+PROBE_FAIL_STREAK=0
 
-# 清系统 DNS 缓存（负缓存/旧答案）：切网重建后、探针首次失败时都调用。
+# 清系统 DNS 缓存（负缓存/旧答案）：切网重建后、连续探针确认异常时调用。
 flush_dns_cache() {
     /usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true
     /usr/bin/killall -HUP mDNSResponder >/dev/null 2>&1 || true
 }
 
 # 运行期探针：每 ~12 秒经 TUN 试 baidu / google / api.deepseek.com。
-# 只写日志 + 清 DNS 缓存，不做任何路由动作。
-# 失败时把现场一起记下来：三个目标各自的状态码 + 默认出口接口 + 系统 DNS。
+# 防抖策略：
+#   - 单次超时放宽至 7s（兼容手机热点与住宅节点正常 RTT 波动）
+#   - 连续失败 2 次才判定故障，避免单次瞬时抖动误报与误清缓存
+#   - 全机正常、仅单条国外目标异常时跳过清 DNS 缓存，避免放大整机冷解析抖动
 probe_net() {
-    local cn=0 net=0 ds=0 r1="" r2="" r3="" dur=0
-    r1=$(/usr/bin/curl -s -o /dev/null --max-time 4 -w '%{http_code}' https://www.baidu.com 2>/dev/null || true)
-    r2=$(/usr/bin/curl -s -o /dev/null --max-time 4 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null || true)
-    r3=$(/usr/bin/curl -s -o /dev/null --max-time 4 -w '%{http_code}' https://api.deepseek.com/anthropic/v1/messages 2>/dev/null || true)
+    local cn=0 net=0 ds=0 r1="" r2="" r3="" dur=0 ok_cnt=0 flush_note=""
+    r1=$(/usr/bin/curl -s -o /dev/null --max-time 7 -w '%{http_code}' https://www.baidu.com 2>/dev/null || true)
+    r2=$(/usr/bin/curl -s -o /dev/null --max-time 7 -w '%{http_code}' https://www.google.com/generate_204 2>/dev/null || true)
+    r3=$(/usr/bin/curl -s -o /dev/null --max-time 7 -w '%{http_code}' https://api.deepseek.com/anthropic/v1/messages 2>/dev/null || true)
     case "$r1" in ''|000) ;; *) cn=1 ;; esac
     case "$r2" in ''|000) ;; *) net=1 ;; esac
     case "$r3" in ''|000) ;; *) ds=1 ;; esac
@@ -257,15 +260,24 @@ probe_net() {
             log "网络探针恢复 (国内=ok 国外=ok deepseek=ok) 历时 ${dur}s"
         fi
         PROBE_STATE=ok
+        PROBE_FAIL_STREAK=0
     else
-        if [ "$PROBE_STATE" != "bad" ]; then
+        PROBE_FAIL_STREAK=$((PROBE_FAIL_STREAK + 1))
+        if [ "$PROBE_FAIL_STREAK" -eq 1 ]; then
             PROBE_BAD_SINCE=$(/bin/date +%s)
-            flush_dns_cache
-            log "⚠ 网络探针失败 (国内=$cn 国外=$net deepseek=$ds) -> 已清 DNS 缓存 | $PROBE_LAST | default_if=$(/sbin/route -n get default 2>/dev/null | awk '/interface:/{print $2}') | dns=$(/usr/sbin/scutil --dns 2>/dev/null | awk '/nameserver\[0\]/{printf "%s ", $3}' | sort -u)"
+        elif [ "$PROBE_STATE" != "bad" ]; then
+            ok_cnt=$((cn + net + ds))
+            if [ "$cn" = "0" ] || [ "$ok_cnt" -le 1 ]; then
+                flush_dns_cache
+                flush_note="已清 DNS 缓存"
+            else
+                flush_note="跳过清 DNS 缓存(仅单目标异常)"
+            fi
+            log "⚠ 网络探针连续 ${PROBE_FAIL_STREAK} 次失败 (国内=$cn 国外=$net deepseek=$ds) -> ${flush_note} | $PROBE_LAST | default_if=$(/sbin/route -n get default 2>/dev/null | awk '/interface:/{print $2}') | dns=$(/usr/sbin/scutil --dns 2>/dev/null | awk '/nameserver\[0\]/{printf "%s ", $3}' | sort -u)"
+            PROBE_STATE=bad
         elif [ $((PROBE_TICK % 10)) -eq 0 ]; then
-            log "⚠ 网络探针失败 (国内=$cn 国外=$net deepseek=$ds) | $PROBE_LAST"
+            log "⚠ 网络探针持续失败 (国内=$cn 国外=$net deepseek=$ds) | $PROBE_LAST"
         fi
-        PROBE_STATE=bad
     fi
     PROBE_TICK=$((PROBE_TICK + 1))
 }

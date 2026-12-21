@@ -221,30 +221,54 @@ class Routes(unittest.TestCase):
                     self.assertNotIn("192.168.99.0/24", r["ip_cidr"])
                     self.assertNotIn("192.168.99.128/25", r["ip_cidr"])
 
-    def test_run_tun_probe_logs_only_state_transitions(self):
-        """探针只在 正常<->失败 切换时写日志，不刷屏。"""
+    def test_run_tun_probe_debounces_and_avoids_spurious_dns_flush(self):
+        """探针连续失败 2 次才告警；单次抖动与单国外目标异常不误清 DNS 缓存。"""
         source = (ROOT / "daemon/run-tun.sh").read_text()
         start = source.index("probe_net() {")
         end = source.index("\n}\n", start) + 3
         func = (source[start:end].replace("/usr/bin/curl", "curl")
-                .replace("/usr/bin/dscacheutil", "true")
-                .replace("/usr/bin/killall", "true")
                 .replace("/sbin/route", "true")
                 .replace("/usr/sbin/scutil", "true"))
+        self.assertIn("--max-time 7", func)
         with tempfile.TemporaryDirectory() as tmp:
             logf = Path(tmp) / "log"
+            flushf = Path(tmp) / "flush"
             logf.write_text("")
-            script = ("log() { echo \"$*\" >> \"$LOGFILE\"; }\n"
-                      "curl() { if [ \"$CURL_RC\" = 0 ]; then printf 200; else printf 000; fi; }\n" + func +
-                      "\nPROBE_STATE=\nPROBE_TICK=0\nPROBE_BAD_SINCE=0\n"
-                      "CURL_RC=1; probe_net\nCURL_RC=1; probe_net\n"
-                      "CURL_RC=0; probe_net\nCURL_RC=0; probe_net\n")
-            subprocess.run(["/bin/bash", "-c", script], check=True,
-                           env={**__import__("os").environ, "LOGFILE": str(logf)})
+            flushf.write_text("")
+            harness = (
+                'log() { echo "$*" >> "$LOGFILE"; }\n'
+                'flush_dns_cache() { echo flush >> "$FLUSHFILE"; }\n'
+                'curl() {\n'
+                '  case "$*" in\n'
+                '    *baidu*)    printf "%s" "$R_CN" ;;\n'
+                '    *google*)   printf "%s" "$R_NET" ;;\n'
+                '    *deepseek*) printf "%s" "$R_DS" ;;\n'
+                '  esac\n'
+                '}\n' + func +
+                '\nPROBE_STATE=\nPROBE_TICK=0\nPROBE_BAD_SINCE=0\nPROBE_FAIL_STREAK=0\n'
+                # 1) 单次全挂后立刻恢复 -> 不告警、不清缓存
+                'R_CN=000 R_NET=000 R_DS=000; probe_net\n'
+                'R_CN=200 R_NET=204 R_DS=405; probe_net\n'
+                # 2) 仅国外单目标连续 2 次超时 -> 第 2 次告警，但跳过清 DNS 缓存
+                'R_CN=200 R_NET=000 R_DS=405; probe_net\n'
+                'R_CN=200 R_NET=000 R_DS=405; probe_net\n'
+                'R_CN=200 R_NET=204 R_DS=405; probe_net\n'
+                # 3) 国内+国外连续 3 次失败 -> 第 2 次告警并清缓存 1 次，恢复时记恢复
+                'R_CN=000 R_NET=000 R_DS=000; probe_net\n'
+                'R_CN=000 R_NET=000 R_DS=000; probe_net\n'
+                'R_CN=000 R_NET=000 R_DS=000; probe_net\n'
+                'R_CN=200 R_NET=204 R_DS=405; probe_net\n'
+            )
+            subprocess.run(["/bin/bash", "-c", harness], check=True,
+                           env={**__import__("os").environ, "LOGFILE": str(logf), "FLUSHFILE": str(flushf)})
             lines = logf.read_text().splitlines()
-            self.assertEqual(len(lines), 2, lines)
-            self.assertIn("失败", lines[0])
+            flushes = flushf.read_text().splitlines()
+            self.assertEqual(len(lines), 4, lines)
+            self.assertIn("跳过清 DNS 缓存", lines[0])
             self.assertIn("恢复", lines[1])
+            self.assertIn("已清 DNS 缓存", lines[2])
+            self.assertIn("恢复", lines[3])
+            self.assertEqual(len(flushes), 1, flushes)
 
     def test_domestic_dns_uses_plain_tcp_not_doh(self):
         """国内 DNS 走 TCP 53 的 AliDNS，不再走 DoH（avoid HTTP/2 keepalive 断连）。"""
