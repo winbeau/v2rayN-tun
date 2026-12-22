@@ -308,9 +308,15 @@ class Routes(unittest.TestCase):
                 '    101) echo "0 4" ;;\n'
                 '    202) echo "0 31" ;;\n'
                 '    303) echo "-10 46" ;;\n'
+                '    404) echo "0 20" ;;\n'
                 '  esac\n'
                 '}\n'
-                'pgrep_stub() { echo "202 303"; }\n'
+                'pgrep_stub() {\n'
+                '  case "$2" in\n'
+                '    xray) echo "202 303" ;;\n'
+                '    wireguard-go) echo "404" ;;\n'
+                '  esac\n'
+                '}\n'
                 'renice_stub() { echo "renice $*" >> "$CALLS"; }\n'
                 'taskpolicy_stub() { echo "taskpolicy $*" >> "$CALLS"; }\n'
                 + func +
@@ -324,4 +330,6 @@ class Routes(unittest.TestCase):
                 "taskpolicy -B -t 0 -l 0 -p 101",
                 "renice -n -10 -p 202",
                 "taskpolicy -B -t 0 -l 0 -p 202",
+                "renice -n -10 -p 404",
+                "taskpolicy -B -t 0 -l 0 -p 404",
             ])

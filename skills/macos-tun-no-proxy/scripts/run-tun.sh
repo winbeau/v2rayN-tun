@@ -292,7 +292,7 @@ check_wg_route() {
     esac
 }
 
-# 提升代理数据面进程优先级（sing-box 与 xray），避免高 CPU 负载时被饿死。
+# 提升代理与隧道数据面进程优先级（sing-box / xray / wireguard-go），避免高 CPU 负载时被饿死。
 # 仅在 nice != -10 或 pri < 31 时执行 renice/taskpolicy，日常轮询零额外开销。
 boost_pid() {
     local pid="$1" ni="" pri=""
@@ -308,10 +308,10 @@ EOF
 }
 
 boost_proxy_priority() {
-    local xpid
+    local p
     [ -n "$SB_PID" ] && boost_pid "$SB_PID"
-    for xpid in $(/usr/bin/pgrep -x xray 2>/dev/null || true); do
-        boost_pid "$xpid"
+    for p in $(/usr/bin/pgrep -x xray 2>/dev/null || true) $(/usr/bin/pgrep -x wireguard-go 2>/dev/null || true); do
+        boost_pid "$p"
     done
 }
 
