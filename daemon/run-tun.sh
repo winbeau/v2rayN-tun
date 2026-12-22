@@ -292,6 +292,29 @@ check_wg_route() {
     esac
 }
 
+# 提升代理数据面进程优先级（sing-box 与 xray），避免高 CPU 负载时被饿死。
+# 仅在 nice != -10 或 pri < 31 时执行 renice/taskpolicy，日常轮询零额外开销。
+boost_pid() {
+    local pid="$1" ni="" pri=""
+    [ -n "$pid" ] || return 0
+    read -r ni pri <<EOF
+$(/bin/ps -o ni=,pri= -p "$pid" 2>/dev/null || true)
+EOF
+    [ -n "$ni" ] || return 0
+    if [ "$ni" != "-10" ] || [ "${pri:-0}" -lt 31 ]; then
+        /usr/bin/renice -n -10 -p "$pid" >/dev/null 2>&1 || true
+        /usr/sbin/taskpolicy -B -t 0 -l 0 -p "$pid" >/dev/null 2>&1 || true
+    fi
+}
+
+boost_proxy_priority() {
+    local xpid
+    [ -n "$SB_PID" ] && boost_pid "$SB_PID"
+    for xpid in $(/usr/bin/pgrep -x xray 2>/dev/null || true); do
+        boost_pid "$xpid"
+    done
+}
+
 sync_routes() {
     local err
     if ! err=$(/usr/bin/python3 "$GUARD" sync "$EXCL_CONF" 2>&1); then
@@ -338,6 +361,7 @@ EOF
             BOUND_MAC="$mac"
             OFFLINE_SEEN=0
             echo "$iface $addr $gw $mac" > "$BOUND_STATE.new" && /bin/mv -f "$BOUND_STATE.new" "$BOUND_STATE"
+            boost_proxy_priority
             log "TUN 已就绪 sing-box pid=$SB_PID ($info net=$iface/$addr/$gw)"
             check_wg_route
             # 切网前后那次解析失败会被 macOS 负缓存；重建完成立刻清一次，别等应用踩到。
@@ -417,8 +441,9 @@ EOF
                     log "$reason -> 原地重建 TUN"
                     start_tun || sleep 2
                 else
-                    # 持续同步节点与内网旁路
+                    # 持续同步节点与内网旁路，并确保新拉起的 xray 也保持高优先级
                     sync_routes || true
+                    boost_proxy_priority
                     # 每 4 次轮询（POLL=3，约 12 秒）探一次国内/国外，只记日志
                     if [ $((PROBE_TICK % 4)) -eq 0 ]; then
                         probe_net

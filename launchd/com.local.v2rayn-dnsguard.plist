@@ -25,7 +25,7 @@
     </array>
 
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Interactive</string>
 
     <key>StandardOutPath</key>
     <string>/var/log/v2rayn-dnsguard.out.log</string>

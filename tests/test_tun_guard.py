@@ -279,3 +279,49 @@ class Routes(unittest.TestCase):
             if s.get("tag") in ("local-local", "direct-dns-1"):
                 self.assertEqual(s.get("type"), "tcp", s)
                 self.assertNotIn("path", s)
+
+    def test_proxy_plists_and_priority_boost(self):
+        """TUN/DNS plist 必须为 Interactive（不能是 Background PRI=4），且 boost_proxy_priority 幂等提权。"""
+        import plistlib
+        tun_plist = ROOT / "launchd/com.local.v2rayn-tun.plist"
+        dns_plist = ROOT / "launchd/com.local.v2rayn-dnsguard.plist"
+        for p in (tun_plist, dns_plist):
+            subprocess.run(["/usr/bin/plutil", "-lint", str(p)], check=True, capture_output=True)
+            data = plistlib.loads(p.read_bytes())
+            self.assertEqual(data.get("ProcessType"), "Interactive", p)
+        self.assertEqual(plistlib.loads(tun_plist.read_bytes()).get("Nice"), -10)
+
+        source = (ROOT / "daemon/run-tun.sh").read_text()
+        start = source.index("boost_pid() {")
+        end = source.index("sync_routes() {", start)
+        func = (source[start:end]
+                .replace("/bin/ps", "ps_stub")
+                .replace("/usr/bin/pgrep", "pgrep_stub")
+                .replace("/usr/bin/renice", "renice_stub")
+                .replace("/usr/sbin/taskpolicy", "taskpolicy_stub"))
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = Path(tmp) / "calls"
+            calls.write_text("")
+            harness = (
+                'ps_stub() {\n'
+                '  case "$4" in\n'
+                '    101) echo "0 4" ;;\n'
+                '    202) echo "0 31" ;;\n'
+                '    303) echo "-10 46" ;;\n'
+                '  esac\n'
+                '}\n'
+                'pgrep_stub() { echo "202 303"; }\n'
+                'renice_stub() { echo "renice $*" >> "$CALLS"; }\n'
+                'taskpolicy_stub() { echo "taskpolicy $*" >> "$CALLS"; }\n'
+                + func +
+                '\nSB_PID=101\nboost_proxy_priority\n'
+            )
+            subprocess.run(["/bin/bash", "-c", harness], check=True,
+                           env={**__import__("os").environ, "CALLS": str(calls)})
+            got = calls.read_text().splitlines()
+            self.assertEqual(got, [
+                "renice -n -10 -p 101",
+                "taskpolicy -B -t 0 -l 0 -p 101",
+                "renice -n -10 -p 202",
+                "taskpolicy -B -t 0 -l 0 -p 202",
+            ])

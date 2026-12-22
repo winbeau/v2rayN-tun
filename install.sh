@@ -61,9 +61,44 @@ ROTATE
             rm -f /var/log/v2rayn-tun.log.trim
         echo "已将超大 /var/log/v2rayn-tun.log 截断并保留尾部 5000 行"
     fi
+    # 同步 LaunchDaemon plist（如 ProcessType / Nice 变化需 bootout+bootstrap 生效；
+    # 黑洞路由在 SIGTERM 期间保持武装，重载窗口零泄漏）
+    TUN_PLIST_CHANGED=0
+    DNS_PLIST_CHANGED=0
+    for p in com.local.v2rayn-tun com.local.v2rayn-dnsguard; do
+        plutil -lint "$REPO/launchd/$p.plist" >/dev/null || fail "$p.plist 校验失败"
+        if ! cmp -s "$REPO/launchd/$p.plist" "$LAUNCHD/$p.plist" 2>/dev/null; then
+            cp "$REPO/launchd/$p.plist" "$LAUNCHD/$p.plist"
+            chown root:wheel "$LAUNCHD/$p.plist"
+            chmod 644 "$LAUNCHD/$p.plist"
+            if [ "$p" = "com.local.v2rayn-tun" ]; then TUN_PLIST_CHANGED=1; fi
+            if [ "$p" = "com.local.v2rayn-dnsguard" ]; then DNS_PLIST_CHANGED=1; fi
+            echo "已更新 $LAUNCHD/$p.plist"
+        fi
+    done
+    if [ "$DNS_PLIST_CHANGED" = "1" ]; then
+        launchctl bootout system/com.local.v2rayn-dnsguard 2>/dev/null || true
+        for _ in $(seq 1 10); do
+            launchctl print system/com.local.v2rayn-dnsguard >/dev/null 2>&1 || break
+            sleep 0.5
+        done
+        launchctl bootstrap system "$LAUNCHD/com.local.v2rayn-dnsguard.plist" || fail "dnsguard 重新加载失败"
+    fi
     rm -f /var/run/v2rayn-tun.bound /var/run/v2rayn-tun.gap-check \
           /var/run/v2rayn-failopen /var/run/v2rayn-proxy.health /var/run/v2rayn-tun.manual-off
-    if launchctl print system/com.local.v2rayn-tun >/dev/null 2>&1; then
+    if [ "$TUN_PLIST_CHANGED" = "1" ]; then
+        launchctl bootout system/com.local.v2rayn-tun 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            launchctl print system/com.local.v2rayn-tun >/dev/null 2>&1 || break
+            sleep 0.5
+        done
+        ok=0
+        for _ in 1 2 3 4 5; do
+            if launchctl bootstrap system "$LAUNCHD/com.local.v2rayn-tun.plist" 2>/dev/null; then ok=1; break; fi
+            sleep 1
+        done
+        [ "$ok" = "1" ] || launchctl print system/com.local.v2rayn-tun >/dev/null 2>&1 || fail "TUN 守护重新加载失败"
+    elif launchctl print system/com.local.v2rayn-tun >/dev/null 2>&1; then
         launchctl kickstart -k system/com.local.v2rayn-tun || fail "TUN 守护重启失败"
     else
         launchctl bootstrap system "$LAUNCHD/com.local.v2rayn-tun.plist" || fail "TUN 守护加载失败"

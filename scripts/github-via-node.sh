@@ -111,6 +111,7 @@ write_plist() {
     <array><string>/bin/bash</string><string>$SELF</string><string>run</string></array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
+    <key>ProcessType</key><string>Interactive</string>
     <key>ThrottleInterval</key><integer>10</integer>
     <key>StandardErrorPath</key><string>$RUNDIR/proxy.log</string>
     <key>StandardOutPath</key><string>$RUNDIR/proxy.log</string>
